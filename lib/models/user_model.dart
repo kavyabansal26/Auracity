@@ -3,8 +3,10 @@ class UserModel {
   final String name;
   final String email;
   final int points;
-  final String role; // 'user' or 'admin'
+  final String role; // 'user', 'admin', 'resolver'
   final List<String> badges;
+  final int resolvedCount;
+  final String? department;
 
   UserModel({
     required this.id,
@@ -13,6 +15,8 @@ class UserModel {
     required this.points,
     required this.role,
     required this.badges,
+    this.resolvedCount = 0,
+    this.department,
   });
 
   Map<String, dynamic> toMap() {
@@ -23,6 +27,8 @@ class UserModel {
       'points': points,
       'role': role,
       'badges': badges,
+      'resolvedCount': resolvedCount,
+      'department': department,
     };
   }
 
@@ -34,6 +40,8 @@ class UserModel {
       points: map['points'] ?? 0,
       role: map['role'] ?? 'user',
       badges: List<String>.from(map['badges'] ?? []),
+      resolvedCount: map['resolvedCount'] ?? 0,
+      department: map['department'],
     );
   }
 }

@@ -7,13 +7,21 @@ class Issue {
   final double latitude;
   final double longitude;
   final String imageUrl;
-  final String priority; // minor, major, critical
+  final String priority; // Urgent, General, Normal
   final String status; // open, in_progress, resolved
   final int upvotes;
   final String reporterId;
   final DateTime createdAt;
   final String department;
   final String? fakeProbability;
+  final String emoji;
+  final String? detailedType; // e.g. "Road Broken -> Pothole"
+  final String? estimatedTime; // e.g. "48 Hours"
+  final String? resolverId;
+  final String? resolutionImage;
+  final String? resolutionNotes;
+
+  final int? points; // points awarded
 
   Issue({
     required this.id,
@@ -29,6 +37,13 @@ class Issue {
     required this.createdAt,
     required this.department,
     this.fakeProbability,
+    required this.emoji,
+    this.detailedType,
+    this.estimatedTime,
+    this.resolverId,
+    this.resolutionImage,
+    this.resolutionNotes,
+    this.points,
   });
 
   Map<String, dynamic> toMap() {
@@ -46,6 +61,13 @@ class Issue {
       'createdAt': Timestamp.fromDate(createdAt),
       'department': department,
       'fakeProbability': fakeProbability,
+      'emoji': emoji,
+      'detailedType': detailedType,
+      'estimatedTime': estimatedTime,
+      'resolverId': resolverId,
+      'resolutionImage': resolutionImage,
+      'resolutionNotes': resolutionNotes,
+      'points': points,
     };
   }
 
@@ -58,13 +80,20 @@ class Issue {
       latitude: data['latitude'] ?? 0.0,
       longitude: data['longitude'] ?? 0.0,
       imageUrl: data['imageUrl'] ?? '',
-      priority: data['priority'] ?? 'minor',
+      priority: data['priority'] ?? 'General',
       status: data['status'] ?? 'open',
       upvotes: data['upvotes'] ?? 0,
       reporterId: data['reporterId'] ?? '',
       createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
       department: data['department'] ?? 'General',
       fakeProbability: data['fakeProbability'],
+      emoji: data['emoji'] ?? '📍',
+      detailedType: data['detailedType'],
+      estimatedTime: data['estimatedTime'],
+      resolverId: data['resolverId'],
+      resolutionImage: data['resolutionImage'],
+      resolutionNotes: data['resolutionNotes'],
+      points: data['points'] ?? 0,
     );
   }
 }
