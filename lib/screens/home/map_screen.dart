@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:geolocator/geolocator.dart';
@@ -13,20 +14,26 @@ import '../../services/firestore_service.dart';
 import '../../models/issue_model.dart';
 import '../../theme.dart';
 import '../../services/auth_service.dart';
+import '../../services/local_image_service.dart';
+import '../../widgets/issue_image.dart';
+import '../../widgets/emoji_rain.dart';
 
 class IssueClusterData {
   final LatLng latLng;
   final String emoji;
   final int count;
-  final Issue issue;
-  IssueClusterData({required this.latLng, required this.emoji, required this.count, required this.issue});
+  final int totalUpvotes;
+  final List<Issue> issues;
+  IssueClusterData({required this.latLng, required this.emoji, required this.count, required this.totalUpvotes, required this.issues});
 }
 
 class ClusterRenderData {
   final Offset point;
   final String emoji;
   final int count;
-  ClusterRenderData({required this.point, required this.emoji, required this.count});
+  final int totalUpvotes;
+  final List<Issue> issues;
+  ClusterRenderData({required this.point, required this.emoji, required this.count, required this.totalUpvotes, required this.issues});
 }
 
 class MapScreen extends StatefulWidget {
@@ -39,6 +46,11 @@ class MapScreen extends StatefulWidget {
 class _MapScreenState extends State<MapScreen> {
   final Completer<GoogleMapController> _controller = Completer();
   final GlobalKey _mapKey = GlobalKey(); 
+  final GlobalKey<EmojiRainState> _rainKey = GlobalKey<EmojiRainState>();
+  bool _showMoodOptions = false;
+  String _currentMoodEmoji = '😊';
+  StreamSubscription<String>? _moodSubscription;
+  bool _isFirstMoodEvent = true;
   
   static Position? _cachedPosition;
   
@@ -64,6 +76,7 @@ class _MapScreenState extends State<MapScreen> {
 
   StreamSubscription? _issueSubscription;
   bool _isLoading = true;
+  double _devicePixelRatio = 1.0;
 
   @override
   void initState() {
@@ -87,13 +100,40 @@ class _MapScreenState extends State<MapScreen> {
         setState(() => _isLoading = false);
       }
     });
+
+    _moodSubscription = context.read<FirestoreService>().getMajorityMoodStream().listen((emoji) {
+      if (!_isDisposed && mounted) {
+        setState(() => _currentMoodEmoji = emoji);
+        
+        // "Welcome Rain": Trigger rain based on majority sentiment
+        if (_isFirstMoodEvent) {
+          _isFirstMoodEvent = false;
+          Future.delayed(const Duration(milliseconds: 1200), () {
+            if (mounted && !_isDisposed) {
+              _rainKey.currentState?.startRain(emoji);
+            }
+          });
+        }
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Cache devicePixelRatio so we don't call MediaQuery inside async methods
+    _devicePixelRatio = kIsWeb ? 1.0 : MediaQuery.of(context).devicePixelRatio;
   }
 
   @override
   void dispose() {
     _isDisposed = true;
     _issueSubscription?.cancel();
+    _moodSubscription?.cancel();
     _markers.clear();
+    _currentClusters.clear();
+    _renderPoints.clear();
+    _isUpdating = false;
     super.dispose();
   }
 
@@ -115,13 +155,21 @@ class _MapScreenState extends State<MapScreen> {
       
       List<ClusterRenderData> pts = [];
       
+      final double ratio = _devicePixelRatio;
+      
       for (var c in _currentClusters) {
         if (_isDisposed || !mounted) break;
         final screenCoord = await controller.getScreenCoordinate(c.latLng);
+        
+        // Double check after async call
+        if (_isDisposed || !mounted) break;
+        
         pts.add(ClusterRenderData(
-          point: Offset(screenCoord.x.toDouble(), screenCoord.y.toDouble()), 
+          point: Offset(screenCoord.x.toDouble() / ratio, screenCoord.y.toDouble() / ratio), 
           emoji: c.emoji, 
-          count: c.count
+          count: c.count,
+          totalUpvotes: c.totalUpvotes,
+          issues: c.issues,
         ));
       }
       
@@ -138,6 +186,8 @@ class _MapScreenState extends State<MapScreen> {
       }
     }
   }
+
+  // Removed _spreadOverlappingMarkers as we now aggregate into single points instead of fanning out.
 
   Future<void> _determinePosition() async {
     try {
@@ -196,13 +246,13 @@ class _MapScreenState extends State<MapScreen> {
     // Base 150m at zoom 18. Doubles every zoom level out.
     double clusterRadiusMeters = 150.0 * math.pow(2, math.max(0.0, 18.0 - _currentZoom));
 
-    // Emoji-based Clustering!
+    // Location-based Clustering! (Groups different emojis if they are at the same spot)
     while (unclustered.isNotEmpty) {
       Issue current = unclustered.removeAt(0);
       List<Issue> group = [current];
       List<Issue> toRemove = [];
       for (var other in unclustered) {
-        if (current.emoji == other.emoji && Geolocator.distanceBetween(current.latitude, current.longitude, other.latitude, other.longitude) <= clusterRadiusMeters) {
+        if (Geolocator.distanceBetween(current.latitude, current.longitude, other.latitude, other.longitude) <= clusterRadiusMeters) {
           group.add(other);
           toRemove.add(other);
         }
@@ -212,11 +262,18 @@ class _MapScreenState extends State<MapScreen> {
       double avgLat = group.map((i) => i.latitude).reduce((a, b) => a + b) / group.length;
       double avgLng = group.map((i) => i.longitude).reduce((a, b) => a + b) / group.length;
       
+      int groupUpvotes = group.fold(0, (sum, i) => sum + i.upvotes);
+      
+      // Smart emoji selection: use issue emoji if all match, else use cluster icon
+      Set<String> uniqueEmojis = group.map((i) => i.emoji).toSet();
+      String clusterEmoji = uniqueEmojis.length == 1 ? uniqueEmojis.first : '💠';
+
       clusters.add(IssueClusterData(
         latLng: LatLng(avgLat, avgLng),
-        emoji: current.emoji,
+        emoji: clusterEmoji,
         count: group.length,
-        issue: current,
+        totalUpvotes: groupUpvotes,
+        issues: group,
       ));
     }
 
@@ -224,10 +281,10 @@ class _MapScreenState extends State<MapScreen> {
     for (var c in clusters) {
       if (_isDisposed || !mounted) return;
       newMarkers.add(Marker(
-        markerId: MarkerId(c.issue.id.toString()),
+        markerId: MarkerId(c.issues.first.id),
         position: c.latLng,
         alpha: 0.0, // Totally invisible, MapOverlayPainter handles visual
-        onTap: () => _showIssueDetailsBottomSheet(c.issue),
+        onTap: () => _showIssueDetailsBottomSheet(c.issues),
       ));
     }
 
@@ -240,49 +297,191 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  void _showIssueDetailsBottomSheet(Issue issue) {
+  void _showIssueDetailsBottomSheet(List<Issue> issues) {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
-          boxShadow: AppTheme.softShadow,
+      isScrollControlled: true,
+      builder: (context) {
+        Issue? selectedIssue;
+        // If there's only one issue, default to showing its details
+        if (issues.length == 1) selectedIssue = issues.first;
+
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return Container(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+                boxShadow: AppTheme.softShadow,
+              ),
+              child: selectedIssue != null 
+                ? _buildSingleIssueDetail(selectedIssue!, issues.length > 1 ? () => setSheetState(() => selectedIssue = null) : null)
+                : _buildMultiIssueList(issues, (issue) => setSheetState(() => selectedIssue = issue)),
+            ).animate().slideY(begin: 1, end: 0, duration: 400.ms, curve: Curves.easeOutCubic);
+          }
+        );
+      },
+    );
+  }
+
+  Widget _buildMultiIssueList(List<Issue> issues, Function(Issue) onSelect) {
+    // Group issues by emoji + title to collapse duplicates in the UI
+    final Map<String, List<Issue>> grouped = {};
+    for (var issue in issues) {
+      final key = '${issue.emoji}_${issue.title}';
+      grouped.putIfAbsent(key, () => []).add(issue);
+    }
+    final sortedKeys = grouped.keys.toList();
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 32, right: 32, top: 32, bottom: 16),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('CLUSTER DETAILS', style: GoogleFonts.inter(color: AppTheme.primaryBlue, fontWeight: FontWeight.w900, fontSize: 10, letterSpacing: 1.5)),
+                  const SizedBox(height: 4),
+                  Text('${issues.length} Issues at this Location', style: GoogleFonts.outfit(fontSize: 20, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const Icon(Icons.layers_outlined, color: AppTheme.primaryBlue),
+            ],
+          ),
         ),
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(issue.emoji, style: const TextStyle(fontSize: 40)),
-                const SizedBox(width: 16),
-                Expanded(
+        const Divider(),
+        Flexible(
+          child: ListView.separated(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            itemCount: sortedKeys.length,
+            separatorBuilder: (context, index) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              final group = grouped[sortedKeys[index]]!;
+              final issue = group.first;
+              final count = group.length;
+
+              return ListTile(
+                onTap: () => onSelect(issue),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                tileColor: AppTheme.backgroundLight.withOpacity(0.5),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                leading: Text(issue.emoji, style: const TextStyle(fontSize: 28)),
+                title: Row(
+                  children: [
+                    Expanded(child: Text(issue.title, style: const TextStyle(fontWeight: FontWeight.bold))),
+                    if (count > 1)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(color: AppTheme.primaryBlue, borderRadius: BorderRadius.circular(12)),
+                        child: Text('x$count', style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                      ),
+                  ],
+                ),
+                subtitle: Text(issue.department, style: TextStyle(color: AppTheme.primaryBlue, fontWeight: FontWeight.w600, fontSize: 11)),
+                trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textLight),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 32),
+      ],
+    );
+  }
+
+  Widget _buildSingleIssueDetail(Issue issue, VoidCallback? onBack) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (onBack != null) 
+                    IconButton(
+                      icon: const Icon(Icons.arrow_back_ios, size: 20),
+                      onPressed: onBack,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                    ),
+                  if (onBack != null) const SizedBox(width: 16),
+                  Text(issue.emoji, style: const TextStyle(fontSize: 40)),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(issue.title, style: Theme.of(context).textTheme.titleLarge),
+                        Text(issue.department, style: TextStyle(color: AppTheme.primaryBlue, fontWeight: FontWeight.bold, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              Text('Description', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textDark.withOpacity(0.5), fontSize: 12)),
+              const SizedBox(height: 4),
+              Text(issue.description, style: Theme.of(context).textTheme.bodyLarge),
+              if (issue.imageUrl.isNotEmpty) ...[
+                const SizedBox(height: 24),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(24),
+                  child: IssueImage(
+                    imageUrl: issue.imageUrl,
+                    height: 200,
+                    width: double.infinity,
+                  ),
+                ),
+              ],
+              if (issue.aiSummary != null && issue.aiSummary!.isNotEmpty) ...[
+                const SizedBox(height: 24),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primaryBlue.withOpacity(0.05),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppTheme.primaryBlue.withOpacity(0.1)),
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(issue.title, style: Theme.of(context).textTheme.titleLarge),
-                      Text(issue.department, style: TextStyle(color: AppTheme.primaryBlue, fontWeight: FontWeight.bold, fontSize: 12)),
+                      Row(
+                        children: [
+                          const Icon(Icons.auto_awesome, size: 14, color: AppTheme.primaryBlue),
+                          const SizedBox(width: 8),
+                          Text('AI SUMMARY', style: GoogleFonts.inter(color: AppTheme.primaryBlue, fontWeight: FontWeight.w900, fontSize: 10, letterSpacing: 1)),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        issue.aiSummary!,
+                        style: const TextStyle(color: AppTheme.textDark, fontSize: 13, height: 1.5, fontWeight: FontWeight.w500),
+                      ),
                     ],
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 24),
-            Text('Description', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textDark.withOpacity(0.5), fontSize: 12)),
-            const SizedBox(height: 4),
-            Text(issue.description, style: Theme.of(context).textTheme.bodyLarge),
-            const SizedBox(height: 32),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(60)),
-              onPressed: () => Navigator.pop(context), 
-              child: const Text('DISMISS')
-            )
-          ],
+              const SizedBox(height: 32),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(60)),
+                onPressed: () => Navigator.pop(context), 
+                child: const Text('DISMISS')
+              )
+            ],
+          ),
         ),
-      ).animate().slideY(begin: 1, end: 0, duration: 400.ms, curve: Curves.easeOutCubic),
+      ],
     );
   }
 
@@ -301,7 +500,10 @@ class _MapScreenState extends State<MapScreen> {
             myLocationButtonEnabled: false,
             buildingsEnabled: true,
             tiltGesturesEnabled: false,
-            onCameraMove: (pos) => _updateParticlePositions(),
+            onCameraMove: (pos) {
+              _currentZoom = pos.zoom;
+              _updateParticlePositions();
+            },
             onCameraIdle: () async {
               if (_isDisposed) return;
               final controller = await _controller.future;
@@ -332,12 +534,12 @@ class _MapScreenState extends State<MapScreen> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Image.asset('assets/images/logo.jpeg', height: 180)
+                    Image.asset('assets/images/logo.png', height: 180)
                         .animate().scale(duration: 800.ms, curve: Curves.easeOutBack).fadeIn(),
                     const SizedBox(height: 32),
                     Text('AuraCity', 
                       style: GoogleFonts.outfit(fontSize: 32, fontWeight: FontWeight.w900, color: AppTheme.textDark)
-                    ).animate(onPlay: (c) => c.repeat(reverse: true)).shimmer(duration: 1500.ms, color: AppTheme.accentCyan),
+                    ).animate().shimmer(duration: 1500.ms, color: AppTheme.accentCyan),
                     const SizedBox(height: 8),
                     const Text('Initializing Urban Intelligence...', style: TextStyle(color: AppTheme.textLight, fontWeight: FontWeight.bold, letterSpacing: 1.2))
                         .animate().fadeIn(delay: 400.ms),
@@ -347,10 +549,12 @@ class _MapScreenState extends State<MapScreen> {
             ),
 
           // High-performance overlay drawing the raw emojis directly onto the screen without backgrounds
-          IgnorePointer(
-            child: CustomPaint(
-              size: MediaQuery.of(context).size,
-              painter: MapOverlayPainter(renderPoints: _renderPoints),
+          RepaintBoundary(
+            child: IgnorePointer(
+              child: CustomPaint(
+                size: MediaQuery.of(context).size,
+                painter: MapOverlayPainter(renderPoints: List.from(_renderPoints), zoomLevel: _currentZoom),
+              ),
             ),
           ),
 
@@ -376,27 +580,138 @@ class _MapScreenState extends State<MapScreen> {
               ).animate().slideY(begin: -1, end: 0, duration: 600.ms, curve: Curves.easeOutCubic),
             ),
           ),
+
+          // Action Column (AuraBot + Report)
+          Positioned(
+            right: 20,
+            bottom: 110,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // AuraBot Floating Trigger
+                GestureDetector(
+                  onTap: () => context.push('/chat'),
+                  child: Container(
+                    width: 56, height: 56,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [AppTheme.primaryBlue, AppTheme.accentCyan],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppTheme.primaryBlue.withOpacity(0.3),
+                          blurRadius: 15,
+                          offset: const Offset(0, 8),
+                        )
+                      ],
+                    ),
+                    child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 28),
+                  ),
+                ).animate(onPlay: (c) => c.repeat(reverse: true))
+                 .scale(begin: const Offset(1,1), end: const Offset(1.1, 1.1), duration: 1500.ms, curve: Curves.easeInOut)
+                 .shimmer(delay: 2000.ms, duration: 1000.ms),
+                
+                if (!(context.watch<AuthService>().isAdmin || context.watch<AuthService>().isResolver)) ...[
+                  const SizedBox(height: 16),
+                  FloatingActionButton(
+                    onPressed: () {
+                      if (_currentPosition != null) {
+                        context.push('/report', extra: {'lat': _currentPosition!.latitude, 'lng': _currentPosition!.longitude});
+                      }
+                    },
+                    backgroundColor: AppTheme.primaryBlue,
+                    child: const Icon(Icons.campaign_rounded),
+                  ).animate().scale(begin: const Offset(0, 0), end: const Offset(1, 1), delay: 200.ms, curve: Curves.easeOutBack),
+                ],
+              ],
+            ),
+          ),
+
+          // Emoji Rain Layer
+          EmojiRain(key: _rainKey),
+
+          // Mood Picker (Bottom Left)
+          Positioned(
+            left: 20,
+            bottom: 110,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_showMoodOptions) ...[
+                  Text('CITY MAJORITY', style: GoogleFonts.inter(fontSize: 9, fontWeight: FontWeight.w900, color: AppTheme.primaryBlue, letterSpacing: 1)),
+                  const SizedBox(height: 8),
+                  _buildMoodButton('😊', Colors.green, 'happy'),
+                  const SizedBox(height: 12),
+                  _buildMoodButton('😐', Colors.amber, 'moderate'),
+                  const SizedBox(height: 12),
+                  _buildMoodButton('😠', Colors.red, 'angry'),
+                  const SizedBox(height: 12),
+                ],
+                GestureDetector(
+                  onTap: () => setState(() => _showMoodOptions = !_showMoodOptions),
+                  child: Container(
+                    width: 56, height: 56,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      boxShadow: AppTheme.softShadow,
+                    ),
+                    child: Center(
+                      child: _showMoodOptions 
+                        ? const Icon(Icons.close_rounded, color: AppTheme.primaryBlue)
+                        : Text(_currentMoodEmoji, style: const TextStyle(fontSize: 24)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
-      floatingActionButton: (context.watch<AuthService>().isAdmin || context.watch<AuthService>().isResolver)
-        ? null 
-        : FloatingActionButton.extended(
-            onPressed: () {
-              if (_currentPosition != null) {
-                context.push('/report', extra: {'lat': _currentPosition!.latitude, 'lng': _currentPosition!.longitude});
-              }
-            },
-            backgroundColor: AppTheme.primaryBlue,
-            label: const Text('REPORT ISSUE', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1)),
-            icon: const Icon(Icons.add_a_photo_outlined),
-          ).animate(onPlay: (c) => c.repeat(reverse: true)).scale(begin: const Offset(1,1), end: const Offset(1.05, 1.05), duration: 2000.ms, curve: Curves.easeInOut),
     );
+  }
+
+  Widget _buildMoodButton(String emoji, Color color, String mood) {
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          _showMoodOptions = false;
+          _currentMoodEmoji = emoji;
+        });
+        
+        // Record individual vote for majority calculation (2hr window)
+        final userId = context.read<AuthService>().currentUserId ?? 'anon_${DateTime.now().millisecondsSinceEpoch}';
+        context.read<FirestoreService>().updateUserMoodVote(userId, emoji);
+        
+        _rainKey.currentState?.startRain(emoji);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          behavior: SnackBarBehavior.floating,
+          width: 200,
+          backgroundColor: color,
+          content: Text('City mood set to $mood! $emoji', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold)),
+        ));
+      },
+      child: Container(
+        width: 48, height: 48,
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.1),
+          shape: BoxShape.circle,
+          border: Border.all(color: color, width: 2),
+        ),
+        alignment: Alignment.center,
+        child: Text(emoji, style: const TextStyle(fontSize: 24)),
+      ),
+    ).animate().scale(curve: Curves.easeOutBack).fadeIn();
   }
 }
 
 class MapOverlayPainter extends CustomPainter {
   final List<ClusterRenderData> renderPoints;
-  MapOverlayPainter({required this.renderPoints});
+  final double zoomLevel;
+  MapOverlayPainter({required this.renderPoints, required this.zoomLevel});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -426,9 +741,17 @@ class MapOverlayPainter extends CustomPainter {
         canvas.drawCircle(p.point, zoneRadius, zoneStroke);
       }
 
-      // Draw Emoji
-      tp.text = TextSpan(text: p.emoji, style: const TextStyle(fontSize: 48, shadows: [
-        Shadow(color: Colors.black45, blurRadius: 10, offset: Offset(0, 4))
+      // Zoom-based scale: zoom 18 is 1.0x reference, each zoom level ≈ 15% change
+      // Clamp the multiplier so emojis don't vanish or become absurdly large
+      double zoomMultiplier = math.pow(1.15, zoomLevel - 18.0).toDouble().clamp(0.4, 1.8);
+      
+      // Dynamic emoji size: starts small, grows with complaints + upvotes + zoom
+      double baseSize = 24.0 + ((p.count - 1) * 4.0) + (p.totalUpvotes / 2.0);
+      baseSize = baseSize.clamp(24.0, 72.0);
+      double emojiSize = baseSize * zoomMultiplier;
+      
+      tp.text = TextSpan(text: p.emoji, style: TextStyle(fontSize: emojiSize, shadows: [
+        Shadow(color: Colors.black45, blurRadius: emojiSize * 0.2, offset: Offset(0, emojiSize * 0.08))
       ]));
       tp.layout();
       tp.paint(canvas, p.point - Offset(tp.width / 2, tp.height / 2));
@@ -448,5 +771,14 @@ class MapOverlayPainter extends CustomPainter {
     }
   }
   @override
-  bool shouldRepaint(MapOverlayPainter oldDelegate) => true; 
+  bool shouldRepaint(MapOverlayPainter oldDelegate) {
+    if (zoomLevel != oldDelegate.zoomLevel) return true;
+    if (renderPoints.length != oldDelegate.renderPoints.length) return true;
+    for (int i = 0; i < renderPoints.length; i++) {
+        if (renderPoints[i].point != oldDelegate.renderPoints[i].point || 
+            renderPoints[i].count != oldDelegate.renderPoints[i].count ||
+            renderPoints[i].totalUpvotes != oldDelegate.renderPoints[i].totalUpvotes) return true;
+    }
+    return false;
+  }
 }

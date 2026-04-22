@@ -5,6 +5,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../theme.dart';
 import '../../services/auth_service.dart';
+import '../../services/firestore_service.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -17,11 +18,16 @@ class _AuthScreenState extends State<AuthScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _usernameController = TextEditingController();
+  final _nameController = TextEditingController();
   bool _isSignUp = false;
   bool _isLoading = false;
+  bool _obscurePassword = true;
+  String? _emailError;
+  String? _passwordError;
 
   void _showStaffLogins() {
     bool isAdminLogin = true;
+    bool obscureStaffPass = true;
     final staffIdController = TextEditingController();
     final staffPassController = TextEditingController();
 
@@ -49,7 +55,15 @@ class _AuthScreenState extends State<AuthScreen> {
                                 color: isAdminLogin ? AppTheme.accentCyan : Colors.transparent,
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: Center(child: Text('Admin', style: TextStyle(color: isAdminLogin ? Colors.black : Colors.white, fontWeight: FontWeight.bold))),
+                              child: Center(
+                                child: Text(
+                                  'Admin', 
+                                  style: TextStyle(
+                                    color: isAdminLogin ? Colors.black : AppTheme.textLight, 
+                                    fontWeight: FontWeight.bold
+                                  )
+                                )
+                              ),
                             ),
                           ),
                         ),
@@ -62,7 +76,15 @@ class _AuthScreenState extends State<AuthScreen> {
                                 color: !isAdminLogin ? AppTheme.accentCyan : Colors.transparent,
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: Center(child: Text('Resolver', style: TextStyle(color: !isAdminLogin ? Colors.black : Colors.white, fontWeight: FontWeight.bold))),
+                              child: Center(
+                                child: Text(
+                                  'Resolver', 
+                                  style: TextStyle(
+                                    color: !isAdminLogin ? Colors.black : AppTheme.textLight, 
+                                    fontWeight: FontWeight.bold
+                                  )
+                                )
+                              ),
                             ),
                           ),
                         ),
@@ -72,18 +94,30 @@ class _AuthScreenState extends State<AuthScreen> {
                   const SizedBox(height: 24),
                   TextField(
                     controller: staffIdController,
+                    style: const TextStyle(color: AppTheme.textDark),
                     decoration: InputDecoration(
                       hintText: isAdminLogin ? 'Admin ID' : 'Resolver Dept ID',
-                      prefixIcon: const Icon(Icons.badge, color: Colors.white54),
+                      hintStyle: const TextStyle(color: AppTheme.textLight),
+                      prefixIcon: const Icon(Icons.badge, color: AppTheme.textLight),
                     ),
                   ),
                   const SizedBox(height: 16),
                   TextField(
                     controller: staffPassController,
-                    obscureText: true,
-                    decoration: const InputDecoration(
+                    obscureText: obscureStaffPass,
+                    style: const TextStyle(color: AppTheme.textDark),
+                    decoration: InputDecoration(
                       hintText: 'Passcode',
-                      prefixIcon: Icon(Icons.lock, color: Colors.white54),
+                      hintStyle: const TextStyle(color: AppTheme.textLight),
+                      prefixIcon: const Icon(Icons.lock, color: AppTheme.textLight),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          obscureStaffPass ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                          color: AppTheme.textLight,
+                          size: 20,
+                        ),
+                        onPressed: () => setDialogState(() => obscureStaffPass = !obscureStaffPass),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 24),
@@ -94,8 +128,12 @@ class _AuthScreenState extends State<AuthScreen> {
                       _passwordController.text = staffPassController.text;
                       _submit();
                     },
-                    style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryBlue, minimumSize: const Size.fromHeight(50)),
-                    child: const Text('SYSTEM LOGIN'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primaryBlue, 
+                      minimumSize: const Size.fromHeight(50),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: const Text('SYSTEM LOGIN', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
                   )
                 ],
               ),
@@ -110,29 +148,73 @@ class _AuthScreenState extends State<AuthScreen> {
     final email = _emailController.text;
     final password = _passwordController.text;
 
+    setState(() {
+      _emailError = null;
+      _passwordError = null;
+    });
+
+    if (email.isEmpty) {
+      setState(() => _emailError = 'Please enter your email');
+    }
+    if (password.isEmpty) {
+      setState(() => _passwordError = 'Please enter your password');
+    }
+    
     if (email.isEmpty || password.isEmpty) return;
 
     setState(() => _isLoading = true);
     try {
       final authService = context.read<AuthService>();
+      final db = context.read<FirestoreService>();
+
       if (_isSignUp) {
-        if (_usernameController.text.isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Username is required')));
+        final name = _nameController.text.trim();
+        final username = _usernameController.text.trim().toLowerCase();
+
+        if (name.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Full name is required')));
           setState(() => _isLoading = false);
           return;
         }
-        await authService.signUp(email, password, _usernameController.text.trim());
+        if (username.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unique username is required')));
+          setState(() => _isLoading = false);
+          return;
+        }
+        if (username.length < 3) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Username must be at least 3 characters')));
+          setState(() => _isLoading = false);
+          return;
+        }
+
+        // Uniqueness check
+        final isUnique = await db.isUsernameUnique(username);
+        if (!isUnique) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Username already taken. Please try another.')));
+          setState(() => _isLoading = false);
+          return;
+        }
+
+        await authService.signUp(email, password, name, username);
       } else {
         await authService.signIn(email, password);
       }
       
       if (mounted) {
-        // Redirection gets handled automatically by GoRouter via AuthStream,
-        // but we can enforce a navigation event here just in case.
+        context.go('/splash?onLogin=true');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        String msg = e.toString();
+        setState(() {
+          if (msg.contains('user-not-found') || msg.contains('invalid-email')) {
+             _emailError = 'Identification not recognized';
+          } else if (msg.contains('wrong-password') || msg.contains('invalid-credential')) {
+             _passwordError = 'Security passcode incorrect';
+          } else {
+             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+          }
+        });
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -223,32 +305,50 @@ class _AuthScreenState extends State<AuthScreen> {
                           ],
                         ),
                         const SizedBox(height: 24),
-                        if (_isSignUp)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 16),
-                            child: TextField(
-                              controller: _usernameController,
-                              decoration: const InputDecoration(
-                                labelText: 'User Name',
-                                prefixIcon: Icon(Icons.person_outline),
-                              ),
+                        if (_isSignUp) ...[
+                          TextField(
+                            controller: _nameController,
+                            decoration: const InputDecoration(
+                              labelText: 'Full Name',
+                              prefixIcon: Icon(Icons.badge_outlined),
                             ),
                           ),
+                          const SizedBox(height: 16),
+                          TextField(
+                            controller: _usernameController,
+                            decoration: const InputDecoration(
+                              labelText: 'Unique Username',
+                              prefixIcon: Icon(Icons.alternate_email_rounded),
+                              hintText: 'e.g. citizen_kane',
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
                         TextField(
                           controller: _emailController,
                           keyboardType: TextInputType.emailAddress,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'Email Address',
-                            prefixIcon: Icon(Icons.alternate_email),
+                            prefixIcon: const Icon(Icons.alternate_email),
+                            errorText: _emailError,
                           ),
                         ),
                         const SizedBox(height: 16),
                         TextField(
                           controller: _passwordController,
-                          obscureText: true,
-                          decoration: const InputDecoration(
+                          obscureText: _obscurePassword,
+                          decoration: InputDecoration(
                             labelText: 'Security Password',
-                            prefixIcon: Icon(Icons.lock_outline),
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            errorText: _passwordError,
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                                color: AppTheme.primaryBlue,
+                                size: 20,
+                              ),
+                              onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                            ),
                           ),
                         ),
                         const SizedBox(height: 32),

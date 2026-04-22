@@ -63,7 +63,7 @@ class AuthService extends ChangeNotifier {
     }
   }
 
-  Future<void> signUp(String email, String password, String username) async {
+  Future<void> signUp(String email, String password, String name, String username) async {
     try {
       final cred = await _firebaseAuth.createUserWithEmailAndPassword(
         email: email.trim(),
@@ -72,11 +72,12 @@ class AuthService extends ChangeNotifier {
       
       final db = FirestoreService();
       if (cred.user != null) {
-        await cred.user!.updateDisplayName(username);
+        await cred.user!.updateDisplayName(name);
         
         final newUser = UserModel(
           id: cred.user!.uid,
-          name: username,
+          name: name,
+          username: username.toLowerCase().trim(),
           email: email.trim(),
           points: 0,
           role: 'user',

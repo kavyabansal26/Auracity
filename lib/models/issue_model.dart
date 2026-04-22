@@ -22,6 +22,11 @@ class Issue {
   final String? resolutionNotes;
 
   final int? points; // points awarded
+  final String? aiSummary; // AI generated summary of the issue
+  final String? aiResolutionFeedback; // AI feedback on resolving the issue
+  final double? payoutAmount; // amount paid in INR
+  final String? paymentStatus; // 'paid', 'pending'
+  final int? workRating; // 1-5 rating from AI
 
   Issue({
     required this.id,
@@ -44,6 +49,11 @@ class Issue {
     this.resolutionImage,
     this.resolutionNotes,
     this.points,
+    this.aiSummary,
+    this.aiResolutionFeedback,
+    this.payoutAmount,
+    this.paymentStatus,
+    this.workRating,
   });
 
   Map<String, dynamic> toMap() {
@@ -68,6 +78,11 @@ class Issue {
       'resolutionImage': resolutionImage,
       'resolutionNotes': resolutionNotes,
       'points': points,
+      'aiSummary': aiSummary,
+      'aiResolutionFeedback': aiResolutionFeedback,
+      'payoutAmount': payoutAmount,
+      'paymentStatus': paymentStatus,
+      'workRating': workRating,
     };
   }
 
@@ -94,6 +109,11 @@ class Issue {
       resolutionImage: data['resolutionImage'],
       resolutionNotes: data['resolutionNotes'],
       points: data['points'] ?? 0,
+      aiSummary: data['aiSummary'],
+      aiResolutionFeedback: data['aiResolutionFeedback'],
+      payoutAmount: (data['payoutAmount'] ?? 0.0).toDouble(),
+      paymentStatus: data['paymentStatus'],
+      workRating: data['workRating'],
     );
   }
 }

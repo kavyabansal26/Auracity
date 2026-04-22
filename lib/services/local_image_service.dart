@@ -5,6 +5,10 @@ class LocalImageService {
   static final Map<String, Uint8List> _cache = {};
 
   static Future<String> saveImage(String issueId, Uint8List bytes) async {
+    // Keep memory footprint low by limiting cache size
+    if (_cache.length >= 10) {
+      _cache.remove(_cache.keys.first);
+    }
     _cache[issueId] = bytes;
     return 'local://$issueId';
   }

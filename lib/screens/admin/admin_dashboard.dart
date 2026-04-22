@@ -6,6 +6,9 @@ import '../../services/firestore_service.dart';
 import '../../models/issue_model.dart';
 import '../../theme.dart';
 import '../../services/local_image_service.dart';
+import '../../services/location_service.dart';
+import '../../models/user_model.dart';
+import '../../widgets/issue_image.dart';
 
 class AdminDashboard extends StatefulWidget {
   const AdminDashboard({super.key});
@@ -22,6 +25,8 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    // Initialize Treasury for Admin
+    context.read<FirestoreService>().initializeAdminBudget();
   }
 
   @override
@@ -36,18 +41,6 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
       backgroundColor: AppTheme.backgroundLight,
       appBar: AppBar(
         title: Text('Admin Center', style: GoogleFonts.outfit(fontWeight: FontWeight.w900)),
-        bottom: TabBar(
-          controller: _tabController,
-          indicatorWeight: 4,
-          labelColor: AppTheme.primaryBlue,
-          unselectedLabelColor: AppTheme.textLight,
-          indicatorColor: AppTheme.primaryBlue,
-          tabs: const [
-            Tab(text: 'Pending'),
-            Tab(text: 'Assigned'),
-            Tab(text: 'Complete'),
-          ],
-        ),
       ),
       body: StreamBuilder<List<Issue>>(
         stream: context.read<FirestoreService>().getLiveIssues(),
@@ -75,26 +68,66 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
 
           return Column(
             children: [
-              // Top Stats area
-              Container(
-                padding: const EdgeInsets.all(24),
-                margin: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(32),
-                  boxShadow: AppTheme.softShadow,
+              // Modern Unified Sliding Stats Tabs
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final tabWidth = (constraints.maxWidth - 12) / 3;
+                    return Container(
+                      height: 90,
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(28),
+                        boxShadow: AppTheme.softShadow,
+                      ),
+                      child: Stack(
+                        children: [
+                          // Sliding Pill
+                          AnimatedBuilder(
+                            animation: _tabController,
+                            builder: (context, _) {
+                              final statusColors = [AppTheme.priorityRed, AppTheme.priorityYellow, AppTheme.priorityGreen];
+                              final activeColor = statusColors[_tabController.index];
+                              return AnimatedPositioned(
+                                duration: 450.ms,
+                                curve: Curves.easeOutBack,
+                                left: _tabController.index * tabWidth,
+                                child: Container(
+                                  width: tabWidth,
+                                  height: 78,
+                                  decoration: BoxDecoration(
+                                    color: activeColor,
+                                    borderRadius: BorderRadius.circular(22),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: activeColor.withOpacity(0.3),
+                                        blurRadius: 12,
+                                        offset: const Offset(0, 6),
+                                      )
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                          // Tab Items
+                          Row(
+                            children: [
+                              _buildModernTabItem(0, 'PENDING', pendingIssues.length.toString(), AppTheme.priorityRed),
+                              _buildModernTabItem(1, 'ACTIVE', dispatchedIssues.length.toString(), AppTheme.priorityYellow),
+                              _buildModernTabItem(2, 'FIXED', resolvedIssues.length.toString(), AppTheme.priorityGreen),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _StatColumn('Pending', pendingIssues.length.toString(), AppTheme.priorityRed),
-                    _StatColumn('Active', dispatchedIssues.length.toString(), AppTheme.priorityYellow),
-                    _StatColumn('Fixed', resolvedIssues.length.toString(), AppTheme.priorityGreen),
-                  ],
-                ),
-              ).animate().fadeIn().slideY(begin: -0.2, end: 0),
-              
-              // AI Prioritize Button
+              ),
+
+              // AI Prioritize Button (directly below tabs now)
               AnimatedBuilder(
                 animation: _tabController,
                 builder: (context, child) {
@@ -170,11 +203,21 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
       issues.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     }
 
+    // LOCATION-BASED CONSOLIDATION
+    final List<List<Issue>> clusteredIssues = LocationService.clusterItems<Issue>(
+      issues, 
+      (i) => i.latitude, 
+      (i) => i.longitude,
+      radius: 50.0 // 50m radius for Admin task grouping
+    );
+
     return ListView.builder(
       padding: const EdgeInsets.only(top: 8, bottom: 32),
-      itemCount: issues.length,
+      itemCount: clusteredIssues.length,
       itemBuilder: (context, index) {
-        final issue = issues[index];
+        final group = clusteredIssues[index];
+        final issue = group.first; // Representative issue
+        final isCluster = group.length > 1;
         Color statusColor = issue.status == 'resolved' ? AppTheme.priorityGreen : AppTheme.priorityYellow;
         if (issue.status == 'open') statusColor = AppTheme.priorityRed;
         
@@ -189,9 +232,30 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
           child: ExpansionTile(
             shape: const RoundedRectangleBorder(side: BorderSide.none),
             collapsedShape: const RoundedRectangleBorder(side: BorderSide.none),
-            leading: Text(issue.emoji, style: const TextStyle(fontSize: 32)),
-            title: Text(issue.title, style: const TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: Text(issue.department.toUpperCase(), style: TextStyle(color: AppTheme.primaryBlue, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1)),
+            leading: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Text(issue.emoji, style: const TextStyle(fontSize: 32)),
+                if (isCluster)
+                  Positioned(
+                    right: -4,
+                    top: -4,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: const BoxDecoration(color: AppTheme.primaryBlue, shape: BoxShape.circle),
+                      child: Text('${group.length}', style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+              ],
+            ),
+            title: Text(
+              isCluster ? 'Consolidated Project' : issue.title, 
+              style: const TextStyle(fontWeight: FontWeight.bold)
+            ),
+            subtitle: Text(
+              isCluster ? '${group.length} overlapping reports'.toUpperCase() : issue.department.toUpperCase(), 
+              style: TextStyle(color: AppTheme.primaryBlue, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1)
+            ),
             trailing: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
@@ -208,9 +272,35 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
                   children: [
                     const Divider(),
                     const SizedBox(height: 8),
-                    Text('CITIZEN REPORT', style: TextStyle(color: AppTheme.textLight, fontSize: 10, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 4),
-                    Text(issue.description, style: const TextStyle(height: 1.5)),
+                    if (issue.imageUrl.isNotEmpty) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: IssueImage(
+                          imageUrl: issue.imageUrl,
+                          height: 180,
+                          width: double.infinity,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                    if (isCluster) ...[
+                      Text('CLUSTERED REPORTS', style: TextStyle(color: AppTheme.textLight, fontSize: 10, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 8),
+                      ...group.map((gi) => Padding(
+                        padding: const EdgeInsets.only(bottom: 8.0),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.check_circle_outline, size: 14, color: AppTheme.primaryBlue),
+                            const SizedBox(width: 8),
+                            Expanded(child: Text(gi.title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
+                          ],
+                        ),
+                      )).toList(),
+                    ] else ...[
+                      Text('CITIZEN REPORT', style: TextStyle(color: AppTheme.textLight, fontSize: 10, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 4),
+                      Text(issue.description, style: const TextStyle(height: 1.5)),
+                    ],
                     const SizedBox(height: 16),
                     Container(
                       padding: const EdgeInsets.all(20),
@@ -233,9 +323,98 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
                           backgroundColor: AppTheme.primaryBlue,
                           minimumSize: const Size.fromHeight(54),
                         ),
-                        onPressed: () => _showDispatchDialog(context, issue),
-                        child: const Text('DISPATCH RESOLVER'),
+                        onPressed: () => _showDispatchDialog(context, group),
+                        child: Text(isCluster ? 'DISPATCH PROJECT' : 'DISPATCH RESOLVER'),
                       ),
+                    ],
+                    if (issue.status == 'resolved') ...[
+                      const SizedBox(height: 16),
+                      Text('RESOLUTION PROOF', style: TextStyle(color: AppTheme.priorityGreen, fontSize: 10, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: IssueImage(imageUrl: issue.imageUrl, height: 100, width: double.infinity),
+                                ),
+                                const SizedBox(height: 4),
+                                const Text('BEFORE', style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: AppTheme.textLight)),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          const Icon(Icons.arrow_forward_rounded, color: AppTheme.textLight, size: 16),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: IssueImage(
+                                    imageUrl: issue.resolutionImage ?? '', 
+                                    height: 100, width: double.infinity
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                const Text('AFTER (PROOF)', style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: AppTheme.priorityGreen)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      if (issue.paymentStatus == 'pending') ...[
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(color: AppTheme.priorityYellow.withOpacity(0.05), borderRadius: BorderRadius.circular(16), border: Border.all(color: AppTheme.priorityYellow.withOpacity(0.2))),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(Icons.payment_rounded, color: AppTheme.priorityYellow, size: 16),
+                                  const SizedBox(width: 8),
+                                  Text('PAYMENT PENDING', style: TextStyle(color: AppTheme.priorityYellow, fontWeight: FontWeight.bold, fontSize: 10)),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              ElevatedButton(
+                                onPressed: () => _showManualPayDialog(context, issue),
+                                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.priorityYellow, minimumSize: const Size.fromHeight(44)),
+                                child: const Text('AUTHORIZE PAYOUT', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ] else if (issue.paymentStatus == 'paid') ...[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('SALARY PAID', style: TextStyle(color: AppTheme.priorityGreen, fontWeight: FontWeight.w900, fontSize: 10, letterSpacing: 1)),
+                                if (issue.workRating != null)
+                                  Row(
+                                    children: List.generate(5, (star) => Icon(
+                                      star < issue.workRating! ? Icons.star_rounded : Icons.star_outline_rounded,
+                                      size: 10,
+                                      color: AppTheme.priorityYellow,
+                                    )),
+                                  ),
+                              ],
+                            ),
+                            Text('₹${issue.payoutAmount}', style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textLight)),
+                          ],
+                        ),
+                      ],
+                      if (issue.resolutionNotes != null) ...[
+                        const SizedBox(height: 12),
+                        Text('Notes: ${issue.resolutionNotes}', style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic)),
+                      ],
                     ],
                     if (issue.status == 'in_progress') ...[
                       const SizedBox(height: 16),
@@ -251,12 +430,40 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
     );
   }
 
-  Widget _StatColumn(String label, String value, Color color) {
-    return Column(
-      children: [
-        Text(value, style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: color)),
-        Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.textLight)),
-      ],
+  Widget _buildModernTabItem(int index, String label, String value, Color statusColor) {
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _tabController.animateTo(index)),
+        child: AnimatedBuilder(
+          animation: _tabController,
+          builder: (context, _) {
+            final isSelected = _tabController.index == index;
+            return Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  value,
+                  style: GoogleFonts.outfit(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                    color: isSelected ? Colors.white : AppTheme.textDark,
+                  ),
+                ),
+                Text(
+                  label,
+                  style: GoogleFonts.inter(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1,
+                    color: isSelected ? Colors.white.withOpacity(0.8) : AppTheme.textLight,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 
@@ -270,7 +477,8 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
     );
   }
 
-  void _showDispatchDialog(BuildContext context, Issue issue) {
+  void _showDispatchDialog(BuildContext context, List<Issue> group) {
+    final issue = group.first;
     String rId = 'roads_resolver';
     if (issue.department.toLowerCase().contains('water')) rId = 'water_resolver';
     if (issue.department.toLowerCase().contains('garbage') || issue.department.toLowerCase().contains('waste')) rId = 'garbage_resolver';
@@ -317,12 +525,12 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryBlue),
               onPressed: () {
-                context.read<FirestoreService>().dispatchIssue(issue, '${rId}_001');
+                context.read<FirestoreService>().dispatchBatch(group, '${rId}_001');
                 Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                   behavior: SnackBarBehavior.floating,
                   backgroundColor: AppTheme.primaryBlue,
-                  content: Text('Dispatched to $rId team!'),
+                  content: Text('Consolidated project dispatched to $rId team!'),
                 ));
               },
               child: const Text('CONFIRM ASSIGNMENT'),
@@ -330,6 +538,52 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
           ],
         );
       }
+    );
+  }
+
+  void _showManualPayDialog(BuildContext context, Issue issue) {
+    TextEditingController amountController = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        title: Text('Authorize Salary', style: GoogleFonts.outfit(fontWeight: FontWeight.bold)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Reviewing work for:', style: TextStyle(color: AppTheme.textLight, fontSize: 10, fontWeight: FontWeight.bold)),
+            Text(issue.title, style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 20),
+            TextField(
+              controller: amountController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                prefixText: '₹ ',
+                labelText: 'Payout Amount',
+                hintText: 'e.g. 500',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('CANCEL')),
+          ElevatedButton(
+            onPressed: () async {
+              double? amt = double.tryParse(amountController.text);
+              if (amt == null || amt <= 0) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a valid amount')));
+                return;
+              }
+              await context.read<FirestoreService>().processManualPayment(issue, amt);
+              Navigator.pop(context);
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor: AppTheme.priorityGreen, content: Text('Payment of ₹$amt authorized.')));
+            },
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.priorityGreen),
+            child: const Text('CONFIRM PAYOUT'),
+          ),
+        ],
+      ),
     );
   }
 }

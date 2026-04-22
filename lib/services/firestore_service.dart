@@ -3,6 +3,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models/issue_model.dart';
 import '../models/user_model.dart';
+import '../models/transaction_model.dart';
 
 class FirestoreService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
@@ -37,80 +38,130 @@ class FirestoreService {
     });
   }
 
-  Future<void> dispatchIssue(Issue issue, String resolverId) async {
-    await _db.collection('issues').doc(issue.id).update({
-      'status': 'in_progress',
-      'resolverId': resolverId,
-    });
+  Future<void> initializeAdminBudget() async {
+    final adminRef = _db.collection('users').doc('admin_sys_001');
+    final doc = await adminRef.get();
+    if (!doc.exists || (doc.data()?['budget'] ?? 0.0) == 0.0) {
+      await adminRef.set({
+        'id': 'admin_sys_001',
+        'name': 'Administrator',
+        'email': 'admin@auracity.gov',
+        'role': 'admin',
+        'budget': 500000.0,
+        'points': 0,
+        'resolvedCount': 0,
+        'badges': [],
+      }, SetOptions(merge: true));
+    }
   }
 
-  Future<void> finalizeResolution(Issue issue, String imageUrl, String notes) async {
+  Future<void> dispatchBatch(List<Issue> issues, String resolverId) async {
     final batch = _db.batch();
-    batch.update(_db.collection('issues').doc(issue.id), {
-      'status': 'resolved',
-      'resolutionImage': imageUrl,
-      'resolutionNotes': notes,
+    for (var issue in issues) {
+      batch.update(_db.collection('issues').doc(issue.id), {
+        'status': 'in_progress',
+        'resolverId': resolverId,
+      });
+    }
+    await batch.commit();
+  }
+
+  Future<void> finalizeResolutionBatch(List<Issue> issues, String imageUrl, String notes, double payoutAmount, int workRating) async {
+    if (issues.isEmpty) return;
+    
+    final batch = _db.batch();
+    final adminRef = _db.collection('users').doc('admin_sys_001');
+    final String paymentStatus = payoutAmount > 0 ? 'paid' : 'pending';
+
+    // 1. Update all issues in the cluster
+    for (var issue in issues) {
+      batch.update(_db.collection('issues').doc(issue.id), {
+        'status': 'resolved',
+        'resolutionImage': imageUrl,
+        'resolutionNotes': notes,
+        'aiResolutionFeedback': 'Verified by AI System - Batch Resolution',
+        'payoutAmount': payoutAmount, 
+        'paymentStatus': paymentStatus,
+        'workRating': workRating, // AI rating for the work
+      });
+    }
+
+    // 2. Reward all reporters in the cluster
+    for (var issue in issues) {
+      if (issue.reporterId != 'anonymous_user') {
+        final userRef = _db.collection('users').doc(issue.reporterId);
+        batch.update(userRef, {
+          'points': FieldValue.increment(1),
+          'resolvedCount': FieldValue.increment(1),
+        });
+      }
+    }
+
+    // 3. Update Admin Global Stats
+    batch.update(adminRef, {
+      'resolvedCount': FieldValue.increment(issues.length),
     });
 
-    // Gamification: Reward the reporter
-    if (issue.reporterId != 'anonymous_user') {
-      final userRef = _db.collection('users').doc(issue.reporterId);
-      final userDoc = await userRef.get();
+    // 4. Process Salary & Rating (if AI determined amount)
+    final mainIssue = issues.first;
+    if (mainIssue.resolverId != null && payoutAmount > 0) {
+      final resRef = _db.collection('users').doc(mainIssue.resolverId!);
       
-      if (userDoc.exists) {
-        final userData = userDoc.data()!;
-        int points = (userData['points'] ?? 0) as int;
-        List<String> badges = List<String>.from(userData['badges'] ?? []);
-        int resolvedCount = (userData['resolvedCount'] ?? 0) as int;
+      // Update budgets and ratings
+      batch.update(resRef, {
+        'walletBalance': FieldValue.increment(payoutAmount),
+        'resolvedCount': FieldValue.increment(issues.length),
+        'totalRatings': FieldValue.increment(1), // Rated as a cluster
+        'totalRatingValue': FieldValue.increment(workRating.toDouble()),
+      });
+      batch.update(adminRef, {
+        'budget': FieldValue.increment(-payoutAmount),
+      });
 
-        points += 1;
-        resolvedCount += 1;
-
-        String dept = issue.department.toLowerCase();
-        String title = issue.title.toLowerCase();
-
-        if ((dept.contains('water') || title.contains('water')) && !badges.contains('Water Saver')) badges.add('Water Saver');
-        if ((dept.contains('road') || dept.contains('infrastructure') || title.contains('road')) && !badges.contains('Road Ranger')) badges.add('Road Ranger');
-        if ((dept.contains('power') || dept.contains('electric') || title.contains('power')) && !badges.contains('Power Protector')) badges.add('Power Protector');
-        if ((dept.contains('waste') || dept.contains('garbage') || dept.contains('sanitation')) && !badges.contains('Eco Warrior')) badges.add('Eco Warrior');
-        if ((dept.contains('police') || title.contains('safe')) && !badges.contains('Safety Sentinel')) badges.add('Safety Sentinel');
-        
-        if (resolvedCount >= 10 && !badges.contains('Decade Achiever')) badges.add('Decade Achiever');
-
-        batch.update(userRef, {
-          'points': points,
-          'badges': badges,
-          'resolvedCount': resolvedCount,
-        });
-      }
+      // Log Transaction
+      final transId = _db.collection('financials').doc().id;
+      batch.set(_db.collection('financials').doc(transId), {
+        'id': transId,
+        'amount': payoutAmount,
+        'title': 'Salary: ${mainIssue.title}${issues.length > 1 ? ' (+${issues.length - 1} more)' : ''}',
+        'timestamp': FieldValue.serverTimestamp(),
+        'toId': mainIssue.resolverId,
+        'issueId': mainIssue.id,
+        'type': 'ai',
+        'rating': workRating,
+      });
     }
 
-    // Gamification: Reward the resolver
-    if (issue.resolverId != null) {
-      final resRef = _db.collection('users').doc(issue.resolverId);
-      final resDoc = await resRef.get();
-      if (resDoc.exists) {
-        final resData = resDoc.data()!;
-        int points = (resData['points'] ?? 0) as int;
-        int resolvedCount = (resData['resolvedCount'] ?? 0) as int;
-        batch.update(resRef, {
-          'points': points + 5, // Resolvers get 5 points per fix
-          'resolvedCount': resolvedCount + 1
-        });
-      } else {
-        // Auto-create mock resolver profile if it strictly relies on manual auth intercept
-        batch.set(resRef, {
-           'id': issue.resolverId,
-           'name': 'Department Resolver',
-           'role': 'resolver',
-           'points': 5,
-           'resolvedCount': 1,
-           'email': '${issue.resolverId}@auracity.gov',
-           'department': issue.department,
-           'badges': ['Certified Responder'],
-        });
-      }
-    }
+    await batch.commit();
+  }
+
+  Future<void> processManualPayment(Issue issue, double amount) async {
+    final batch = _db.batch();
+    final adminRef = _db.collection('users').doc('admin_sys_001');
+    final resRef = _db.collection('users').doc(issue.resolverId!);
+    final issueRef = _db.collection('issues').doc(issue.id);
+
+    batch.update(issueRef, {
+      'payoutAmount': amount,
+      'paymentStatus': 'paid',
+    });
+    batch.update(resRef, {
+      'walletBalance': FieldValue.increment(amount),
+    });
+    batch.update(adminRef, {
+      'budget': FieldValue.increment(-amount),
+    });
+
+    final transId = _db.collection('financials').doc().id;
+    batch.set(_db.collection('financials').doc(transId), {
+      'id': transId,
+      'amount': amount,
+      'title': 'Manual Payout: ${issue.title}',
+      'timestamp': FieldValue.serverTimestamp(),
+      'toId': issue.resolverId,
+      'issueId': issue.id,
+      'type': 'manual',
+    });
 
     await batch.commit();
   }
@@ -128,21 +179,25 @@ class FirestoreService {
   }
 
   Stream<UserModel?> getUserProfile(String userId) {
-    if (userId == 'admin_sys_001') {
-      return Stream.value(UserModel(id: userId, name: 'Administrator', email: 'admin@auracity.gov', points: 9999, role: 'admin', badges: ['City Admin']));
-    }
-    if (userId.endsWith('_resolver_001')) {
-      return _db.collection('users').doc(userId).snapshots().map((doc) {
-        if (!doc.exists) {
-           return UserModel(id: userId, name: 'Department Resolver', email: '$userId@auracity.gov', points: 0, role: 'resolver', badges: []);
-        }
-        return UserModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
-      });
-    }
     return _db.collection('users').doc(userId).snapshots().map((doc) {
-      if (!doc.exists) return null;
+      if (!doc.exists) {
+        if (userId == 'admin_sys_001') {
+           return UserModel(id: userId, name: 'Administrator', email: 'admin@auracity.gov', points: 0, role: 'admin', badges: [], budget: 500000.0, walletBalance: 0.0);
+        }
+        if (userId.endsWith('_resolver_001')) {
+           return UserModel(id: userId, name: 'Department Resolver', email: '$userId@auracity.gov', points: 0, role: 'resolver', badges: [], walletBalance: 0.0);
+        }
+        return null;
+      }
       return UserModel.fromMap(doc.data() as Map<String, dynamic>, doc.id);
     });
+  }
+
+  Stream<List<TransactionModel>> getTransactions() {
+    return _db.collection('financials')
+      .orderBy('timestamp', descending: true)
+      .snapshots()
+      .map((snapshot) => snapshot.docs.map((doc) => TransactionModel.fromFirestore(doc)).toList());
   }
 
   Stream<List<Issue>> getIssuesByUser(String userId) {
@@ -158,7 +213,7 @@ class FirestoreService {
       .orderBy('points', descending: true)
       .limit(10)
       .snapshots()
-      .map((snapshot) => snapshot.docs.map((doc) => UserModel.fromMap(doc.data(), doc.id)).toList());
+      .map((snapshot) => snapshot.docs.map((doc) => UserModel.fromMap(doc.data() as Map<String, dynamic>, doc.id)).toList());
   }
 
   Stream<List<UserModel>> getTopResolvers() {
@@ -167,6 +222,75 @@ class FirestoreService {
       .orderBy('points', descending: true)
       .limit(10)
       .snapshots()
-      .map((snapshot) => snapshot.docs.map((doc) => UserModel.fromMap(doc.data(), doc.id)).toList());
+      .map((snapshot) => snapshot.docs.map((doc) => UserModel.fromMap(doc.data() as Map<String, dynamic>, doc.id)).toList());
+  }
+
+  Future<void> withdrawIssue(String issueId) async {
+    await _db.collection('issues').doc(issueId).delete();
+  }
+
+  Future<void> updateUserProfile(UserModel user) async {
+    await _db.collection('users').doc(user.id).update(user.toMap());
+  }
+
+  Future<bool> isUsernameUnique(String username) async {
+    final query = await _db.collection('users')
+      .where('username', isEqualTo: username.toLowerCase())
+      .limit(1)
+      .get();
+    return query.docs.isEmpty;
+  }
+
+  // --- GLOBAL CITY METADATA ---
+
+  Stream<String> getGlobalMood() {
+    return _db.collection('metadata').doc('cityinfo').snapshots().map((doc) {
+      if (!doc.exists) {
+        // Initialize if doesn't exist
+        _db.collection('metadata').doc('cityinfo').set({'globalMood': '😊'});
+        return '😊';
+      }
+      return (doc.data() as Map<String, dynamic>)['globalMood'] ?? '😊';
+    });
+  }
+
+  Future<void> updateGlobalMood(String emoji) async {
+    await _db.collection('metadata').doc('cityinfo').update({
+      'globalMood': emoji,
+    });
+  }
+
+  // --- DEMOCRATIC MOOD VOTING (Majority Rule) ---
+
+  Future<void> updateUserMoodVote(String userId, String emoji) async {
+    await _db.collection('mood_votes').doc(userId).set({
+      'emoji': emoji,
+      'timestamp': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Stream<String> getMajorityMoodStream() {
+    return _db.collection('mood_votes').snapshots().map((snapshot) {
+      if (snapshot.docs.isEmpty) return '😊';
+
+      final twoHoursAgo = DateTime.now().subtract(const Duration(hours: 2));
+      final Map<String, int> counts = {};
+
+      for (var doc in snapshot.docs) {
+        final data = doc.data();
+        final timestamp = (data['timestamp'] as Timestamp?)?.toDate();
+        
+        // Only count votes from the last 2 hours
+        if (timestamp != null && timestamp.isAfter(twoHoursAgo)) {
+          final emoji = data['emoji'] as String;
+          counts[emoji] = (counts[emoji] ?? 0) + 1;
+        }
+      }
+
+      if (counts.isEmpty) return '😊';
+
+      // Find the emoji with the max votes
+      return counts.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+    });
   }
 }
