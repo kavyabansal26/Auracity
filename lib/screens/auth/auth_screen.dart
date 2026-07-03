@@ -5,7 +5,6 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../theme.dart';
 import '../../services/auth_service.dart';
-import '../../services/firestore_service.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -43,7 +42,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
-                    decoration: BoxDecoration(color: AppTheme.backgroundLight.withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
+                    decoration: BoxDecoration(color: AppTheme.backgroundLight.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
                     child: Row(
                       children: [
                         Expanded(
@@ -145,7 +144,7 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Future<void> _submit() async {
-    final email = _emailController.text;
+    final email = _emailController.text.trim();
     final password = _passwordController.text;
 
     setState(() {
@@ -165,7 +164,6 @@ class _AuthScreenState extends State<AuthScreen> {
     setState(() => _isLoading = true);
     try {
       final authService = context.read<AuthService>();
-      final db = context.read<FirestoreService>();
 
       if (_isSignUp) {
         final name = _nameController.text.trim();
@@ -187,32 +185,31 @@ class _AuthScreenState extends State<AuthScreen> {
           return;
         }
 
-        // Uniqueness check
-        final isUnique = await db.isUsernameUnique(username);
-        if (!isUnique) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Username already taken. Please try another.')));
-          setState(() => _isLoading = false);
-          return;
-        }
-
-        await authService.signUp(email, password, name, username);
+        // FIXED: Now we pass the name and username properly!
+        await authService.signUpWithEmail(
+          email: email, 
+          password: password,
+          name: name,
+          username: username
+        );
+        
       } else {
-        await authService.signIn(email, password);
+        await authService.signInWithEmail(email: email, password: password);
       }
       
       if (mounted) {
-        context.go('/splash?onLogin=true');
+        context.go('/');
       }
     } catch (e) {
       if (mounted) {
         String msg = e.toString();
         setState(() {
-          if (msg.contains('user-not-found') || msg.contains('invalid-email')) {
-             _emailError = 'Identification not recognized';
-          } else if (msg.contains('wrong-password') || msg.contains('invalid-credential')) {
-             _passwordError = 'Security passcode incorrect';
+          if (msg.contains('Invalid login credentials')) {
+              _passwordError = 'Security passcode or email incorrect';
+          } else if (msg.contains('already registered')) {
+              _emailError = 'Identification already in use';
           } else {
-             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
           }
         });
       }
@@ -230,7 +227,7 @@ class _AuthScreenState extends State<AuthScreen> {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              AppTheme.primaryBlue.withOpacity(0.05),
+              AppTheme.primaryBlue.withValues(alpha: 0.05),
               Colors.white,
             ],
           )
@@ -242,7 +239,6 @@ class _AuthScreenState extends State<AuthScreen> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  // Logo Branding
                   Hero(
                     tag: 'logo',
                     child: Image.asset(
@@ -270,7 +266,6 @@ class _AuthScreenState extends State<AuthScreen> {
                   
                   const SizedBox(height: 48),
 
-                  // Auth Card
                   Container(
                     padding: const EdgeInsets.all(32),
                     decoration: BoxDecoration(
@@ -294,7 +289,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                 icon: Container(
                                   padding: const EdgeInsets.all(8),
                                   decoration: BoxDecoration(
-                                    color: AppTheme.primaryBlue.withOpacity(0.1),
+                                    color: AppTheme.primaryBlue.withValues(alpha: 0.1),
                                     shape: BoxShape.circle
                                   ),
                                   child: const Icon(Icons.engineering_outlined, color: AppTheme.primaryBlue, size: 20)
@@ -358,7 +353,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             borderRadius: BorderRadius.circular(24),
                             boxShadow: [
                               BoxShadow(
-                                color: AppTheme.primaryBlue.withOpacity(0.3),
+                                color: AppTheme.primaryBlue.withValues(alpha: 0.3),
                                 blurRadius: 20,
                                 offset: const Offset(0, 10)
                               )
@@ -373,7 +368,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                             child: _isLoading 
                               ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 3))
-                              : Text(_isSignUp ? 'CREATE ACCOUNT' : 'SECURE SIGN IN', style: const TextStyle(letterSpacing: 1)),
+                              : Text(_isSignUp ? 'CREATE ACCOUNT' : 'SECURE SIGN IN', style: const TextStyle(letterSpacing: 1, color: Colors.white)),
                           ),
                         ),
                         

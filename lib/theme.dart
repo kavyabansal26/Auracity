@@ -103,7 +103,7 @@ class AppTheme {
 
   static List<BoxShadow> softShadow = [
     BoxShadow(
-      color: Colors.black.withOpacity(0.05),
+      color: Colors.black.withValues(alpha: 0.05),
       blurRadius: 30,
       offset: const Offset(0, 10),
     )

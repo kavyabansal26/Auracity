@@ -1,99 +1,58 @@
-import 'package:firebase_auth/firebase_auth.dart' as firebase_auth;
-import 'package:flutter/foundation.dart';
-import '../models/user_model.dart';
-import 'firestore_service.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-class AuthService extends ChangeNotifier {
-  final firebase_auth.FirebaseAuth _firebaseAuth = firebase_auth.FirebaseAuth.instance;
-  
-  String? _currentUserRole; // 'admin', 'user', or null
-  String? _currentUserId;
+class AuthService {
+  final SupabaseClient _supabase = Supabase.instance.client;
 
-  bool get isAuthenticated => _currentUserRole != null;
-  bool get isAdmin => _currentUserRole == 'admin';
-  bool get isResolver => _currentUserRole == 'resolver';
-  String? get currentUserId => _currentUserId;
-  String? get currentUserRole => _currentUserRole;
+  // Check who is currently logged in
+  User? get currentUser => _supabase.auth.currentUser;
 
-  AuthService() {
-    _firebaseAuth.authStateChanges().listen((user) {
-      // If we are currently "admin" or "resolver", we don't automatically override it to null 
-      // just because Firebase stream says so, since they are static bypasses.
-      if (_currentUserRole == 'admin' || _currentUserRole == 'resolver') return;
+  String? get currentUserId => currentUser?.id;
+  bool get isAdmin => false; 
+  bool get isResolver => false;
 
-      if (user != null) {
-        _currentUserRole = 'user';
-        _currentUserId = user.uid;
-      } else {
-        _currentUserRole = null;
-        _currentUserId = null;
-      }
-      notifyListeners();
-    });
-  }
-
-  Future<void> signIn(String identifier, String password) async {
-    if (identifier == 'admin' && password == 'admin123') {
-      _currentUserRole = 'admin';
-      _currentUserId = 'admin_sys_001';
-      notifyListeners();
-      return;
-    }
-
-    // Intercept hardcoded resolvers
-    if (password == 'resolver123') {
-      if (identifier.endsWith('_resolver')) {
-        _currentUserRole = 'resolver';
-        _currentUserId = '${identifier}_001'; // e.g., water_resolver_001
-        notifyListeners();
-        return;
-      }
-    }
-
-    // Normal user login via Firebase Auth
-    // Because identifier could just be an arbitrary string but Firebase needs email:
-    // If they typed a username, ideally we'd look up their email. For MVP we assume email.
+  // Sign Up a new user (NOW ACCEPTS NAME AND USERNAME!)
+  Future<AuthResponse> signUpWithEmail({
+    required String email, 
+    required String password,
+    required String name,
+    required String username,
+  }) async {
     try {
-      await _firebaseAuth.signInWithEmailAndPassword(
-        email: identifier.trim(),
+      final response = await _supabase.auth.signUp(
+        email: email,
         password: password,
       );
-    } catch (e) {
-      rethrow;
-    }
-  }
 
-  Future<void> signUp(String email, String password, String name, String username) async {
-    try {
-      final cred = await _firebaseAuth.createUserWithEmailAndPassword(
-        email: email.trim(),
-        password: password,
-      );
+      // Instantly link them to the PostgreSQL 'users' table
+      if (response.user != null) {
+        await _supabase.from('users').insert({
+          'id': response.user!.id,
+          'role': 'citizen', // Everyone starts as a citizen
+          'name': name,
+          'username': username,
+        });
+      }
       
-      final db = FirestoreService();
-      if (cred.user != null) {
-        await cred.user!.updateDisplayName(name);
-        
-        final newUser = UserModel(
-          id: cred.user!.uid,
-          name: name,
-          username: username.toLowerCase().trim(),
-          email: email.trim(),
-          points: 0,
-          role: 'user',
-          badges: ['New Citizen'],
-        );
-        await db.createUserProfile(newUser);
-      }
+      return response;
     } catch (e) {
-      rethrow;
+      throw Exception('Failed to sign up: $e');
     }
   }
 
+  // Log In an existing user
+  Future<AuthResponse> signInWithEmail({required String email, required String password}) async {
+    try {
+      return await _supabase.auth.signInWithPassword(
+        email: email,
+        password: password,
+      );
+    } catch (e) {
+      throw Exception('Failed to sign in: $e');
+    }
+  }
+
+  // Log Out
   Future<void> signOut() async {
-    _currentUserRole = null;
-    _currentUserId = null;
-    await _firebaseAuth.signOut();
-    notifyListeners();
+    await _supabase.auth.signOut();
   }
 }

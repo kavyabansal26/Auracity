@@ -2,13 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import '../../services/firestore_service.dart';
 import '../../models/issue_model.dart';
 import '../../theme.dart';
-import '../../services/local_image_service.dart';
 import '../../services/location_service.dart';
-import '../../models/user_model.dart';
 import '../../widgets/issue_image.dart';
+import '../../services/database_service.dart';
 
 class AdminDashboard extends StatefulWidget {
   const AdminDashboard({super.key});
@@ -26,7 +24,7 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
     // Initialize Treasury for Admin
-    context.read<FirestoreService>().initializeAdminBudget();
+    context.read<DatabaseService>().initializeAdminBudget();
   }
 
   @override
@@ -43,7 +41,7 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
         title: Text('Admin Center', style: GoogleFonts.outfit(fontWeight: FontWeight.w900)),
       ),
       body: StreamBuilder<List<Issue>>(
-        stream: context.read<FirestoreService>().getLiveIssues(),
+        stream: context.read<DatabaseService>().getLiveIssues(),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
@@ -53,7 +51,7 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.dashboard_customize_outlined, size: 64, color: AppTheme.textLight.withOpacity(0.2)),
+                  Icon(Icons.dashboard_customize_outlined, size: 64, color: AppTheme.textLight.withValues(alpha: 0.2)),
                   const SizedBox(height: 16),
                   const Text('No issues reported yet', style: TextStyle(color: AppTheme.textLight)),
                 ],
@@ -102,7 +100,7 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
                                     borderRadius: BorderRadius.circular(22),
                                     boxShadow: [
                                       BoxShadow(
-                                        color: activeColor.withOpacity(0.3),
+                                        color: activeColor.withValues(alpha: 0.3),
                                         blurRadius: 12,
                                         offset: const Offset(0, 6),
                                       )
@@ -185,7 +183,7 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
 
   Widget _buildDetailedIssueList(List<Issue> issues, {bool isPendingView = false}) {
     if (issues.isEmpty) {
-      return Center(child: Text('Category empty', style: TextStyle(color: AppTheme.textLight.withOpacity(0.5))));
+      return Center(child: Text('Category empty', style: TextStyle(color: AppTheme.textLight.withValues(alpha: 0.5))));
     }
 
     if (isPendingView && _aiPrioritized) {
@@ -259,7 +257,7 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
             trailing: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: statusColor.withOpacity(0.1),
+                color: statusColor.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(issue.status == 'open' ? 'PENDING' : issue.status.replaceAll('_',' ').toUpperCase(), style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 10)),
@@ -295,7 +293,7 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
                             Expanded(child: Text(gi.title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
                           ],
                         ),
-                      )).toList(),
+                      )),
                     ] else ...[
                       Text('CITIZEN REPORT', style: TextStyle(color: AppTheme.textLight, fontSize: 10, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
@@ -369,7 +367,7 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
                       if (issue.paymentStatus == 'pending') ...[
                         Container(
                           padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(color: AppTheme.priorityYellow.withOpacity(0.05), borderRadius: BorderRadius.circular(16), border: Border.all(color: AppTheme.priorityYellow.withOpacity(0.2))),
+                          decoration: BoxDecoration(color: AppTheme.priorityYellow.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(16), border: Border.all(color: AppTheme.priorityYellow.withValues(alpha: 0.2))),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -456,7 +454,7 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
                     fontSize: 9,
                     fontWeight: FontWeight.w900,
                     letterSpacing: 1,
-                    color: isSelected ? Colors.white.withOpacity(0.8) : AppTheme.textLight,
+                    color: isSelected ? Colors.white.withValues(alpha: 0.8) : AppTheme.textLight,
                   ),
                 ),
               ],
@@ -496,7 +494,7 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
             children: [
               Container(
                 padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: AppTheme.primaryBlue.withOpacity(0.05), borderRadius: BorderRadius.circular(16)),
+                decoration: BoxDecoration(color: AppTheme.primaryBlue.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(16)),
                 child: Row(
                   children: [
                     const Icon(Icons.auto_awesome, color: AppTheme.primaryBlue, size: 20),
@@ -525,7 +523,7 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryBlue),
               onPressed: () {
-                context.read<FirestoreService>().dispatchBatch(group, '${rId}_001');
+                context.read<DatabaseService>().dispatchBatch(group, '${rId}_001');
                 Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                   behavior: SnackBarBehavior.floating,
@@ -575,7 +573,7 @@ class _AdminDashboardState extends State<AdminDashboard> with SingleTickerProvid
                 ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a valid amount')));
                 return;
               }
-              await context.read<FirestoreService>().processManualPayment(issue, amt);
+              await context.read<DatabaseService>().processManualPayment(issue, amt);
               Navigator.pop(context);
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor: AppTheme.priorityGreen, content: Text('Payment of ₹$amt authorized.')));
             },

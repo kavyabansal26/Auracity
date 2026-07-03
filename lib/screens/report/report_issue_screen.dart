@@ -7,13 +7,12 @@ import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import '../../services/firestore_service.dart';
+
 import '../../services/auth_service.dart';
 import '../../services/ai_service.dart';
+import '../../services/database_service.dart';
 import '../../models/issue_model.dart';
 import '../../theme.dart';
-import '../../services/local_image_service.dart';
-import '../../services/supabase_service.dart';
 
 class ReportIssueScreen extends StatefulWidget {
   final double latitude;
@@ -33,18 +32,17 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
   bool _isSubmitting = false;
   String? _errorMessage;
   Map<String, String>? _aiAnalysis;
+  String _selectedPriority = 'Normal'; // Priority State
   final ImagePicker _picker = ImagePicker();
 
   @override
   void initState() {
     super.initState();
-    // Handle image picker data if activity was killed in the background
     _retrieveLostData();
   }
 
   Future<void> _retrieveLostData() async {
     if (kIsWeb || !Platform.isAndroid) return;
-    
     try {
       final LostDataResponse response = await _picker.retrieveLostData();
       if (response.isEmpty) return;
@@ -52,8 +50,6 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
         setState(() {
           _image = response.file;
         });
-      } else if (response.exception != null) {
-        debugPrint("LostData error: ${response.exception}");
       }
     } catch (e) {
       debugPrint("Error retrieving lost data: $e");
@@ -71,9 +67,7 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 24),
@@ -85,7 +79,7 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
               ListTile(
                 leading: Container(
                   padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(color: AppTheme.primaryBlue.withOpacity(0.1), borderRadius: BorderRadius.circular(12)),
+                  decoration: BoxDecoration(color: AppTheme.primaryBlue.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
                   child: const Icon(Icons.photo_library_outlined, color: AppTheme.primaryBlue),
                 ),
                 title: const Text('Choose from Gallery', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -96,7 +90,7 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
               ListTile(
                 leading: Container(
                   padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(color: AppTheme.accentCyan.withOpacity(0.1), borderRadius: BorderRadius.circular(12)),
+                  decoration: BoxDecoration(color: AppTheme.accentCyan.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
                   child: const Icon(Icons.camera_alt_outlined, color: AppTheme.accentCyan),
                 ),
                 title: const Text('Take a Photo', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -112,17 +106,8 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
 
   Future<void> _pickImage(ImageSource source) async {
     try {
-      // Clear before to free memory for camera process
       PaintingBinding.instance.imageCache.clear();
-      
-      final XFile? photo = await _picker.pickImage(
-        source: source,
-        imageQuality: 50,
-        maxWidth: 800,
-        maxHeight: 800,
-      );
-      
-      // Clear unused memory textures immediately
+      final XFile? photo = await _picker.pickImage(source: source, imageQuality: 50, maxWidth: 800, maxHeight: 800);
       PaintingBinding.instance.imageCache.clear();
       
       if (photo != null && mounted) {
@@ -133,14 +118,9 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
         });
       }
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _errorMessage = "Failed to pick image: $e";
-        });
-      }
+      if (mounted) setState(() => _errorMessage = "Failed to pick image: $e");
     }
   }
-
 
   Future<void> _analyzeImage() async {
     if (_image == null || _descriptionController.text.trim().isEmpty) return;
@@ -157,7 +137,7 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
         _aiAnalysis = analysis;
         _isAnalyzing = false;
         if (analysis.containsKey('analysisError')) {
-          _errorMessage = "AI analysis failed (Simulation used). Error: ${analysis['analysisError']}";
+          _errorMessage = "AI analysis failed. Error: ${analysis['analysisError']}";
         }
       });
     } catch (e) {
@@ -176,9 +156,9 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
     try {
       final String issueId = const Uuid().v4();
       String imageUrl = 'placeholder_url';
+      
       if (_image != null) {
-        final bytes = await _image!.readAsBytes();
-        imageUrl = await SupabaseService.uploadImage(issueId, bytes);
+        imageUrl = await context.read<DatabaseService>().uploadImage(_image!);
       }
       
       final issue = Issue(
@@ -188,7 +168,7 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
         latitude: widget.latitude,
         longitude: widget.longitude,
         imageUrl: imageUrl, 
-        priority: _aiAnalysis!["priority"] ?? 'General',
+        priority: _selectedPriority, // USING THE SELECTED PRIORITY
         status: 'open',
         upvotes: 1,
         reporterId: context.read<AuthService>().currentUserId ?? 'anonymous_user',
@@ -200,14 +180,13 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
         aiSummary: _aiAnalysis!["summary"],
       );
 
-      await context.read<FirestoreService>().addIssue(issue);
+      await context.read<DatabaseService>().addIssue(issue);
+      
       if (mounted) {
-        // Dismiss keyboard and unfocus before navigation to prevent
-        // EditableTextState.didChangeMetrics on a deactivated widget
         _descriptionFocusNode.unfocus();
         await Future.delayed(const Duration(milliseconds: 100));
         if (!mounted) return;
-        context.pop();
+        context.pop(); 
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Issue reported successfully!")));
       }
     } catch (e) {
@@ -244,9 +223,7 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
                   borderRadius: BorderRadius.circular(32),
                   boxShadow: AppTheme.softShadow,
                   image: _image != null ? DecorationImage(
-                    image: kIsWeb 
-                      ? NetworkImage(_image!.path) 
-                      : ResizeImage(FileImage(File(_image!.path)), width: 400) as ImageProvider, 
+                    image: kIsWeb ? NetworkImage(_image!.path) : ResizeImage(FileImage(File(_image!.path)), width: 400) as ImageProvider, 
                     fit: BoxFit.cover
                   ) : null,
                 ),
@@ -256,7 +233,7 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
                         children: [
                           Container(
                             padding: const EdgeInsets.all(20),
-                            decoration: BoxDecoration(color: AppTheme.primaryBlue.withOpacity(0.05), shape: BoxShape.circle),
+                            decoration: BoxDecoration(color: AppTheme.primaryBlue.withValues(alpha: 0.05), shape: BoxShape.circle),
                             child: const Icon(Icons.campaign_rounded, size: 40, color: AppTheme.primaryBlue),
                           ),
                           const SizedBox(height: 16),
@@ -276,6 +253,49 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
             ),
             
             const SizedBox(height: 32),
+
+            // PRIORITY DROPDOWN (Styled beautifully!)
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                boxShadow: AppTheme.softShadow,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: _selectedPriority,
+                  isExpanded: true,
+                  icon: const Icon(Icons.keyboard_arrow_down_rounded, color: AppTheme.primaryBlue),
+                  style: GoogleFonts.outfit(fontWeight: FontWeight.w600, color: AppTheme.textDark, fontSize: 16),
+                  items: ['Normal', 'High', 'Urgent'].map((String priority) {
+                    return DropdownMenuItem<String>(
+                      value: priority,
+                      child: Row(
+                        children: [
+                          Icon(
+                            priority == 'Urgent' ? Icons.warning_rounded : 
+                            priority == 'High' ? Icons.priority_high_rounded : Icons.info_outline_rounded,
+                            color: priority == 'Urgent' ? AppTheme.priorityRed : 
+                                   priority == 'High' ? AppTheme.priorityYellow : AppTheme.primaryBlue,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 12),
+                          Text(priority),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: (_isAnalyzing || _isSubmitting) ? null : (String? newValue) {
+                    if (newValue != null) {
+                      setState(() => _selectedPriority = newValue);
+                    }
+                  },
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 16),
             
             // Description input
             Container(
@@ -292,7 +312,7 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
                 enabled: !_isAnalyzing && !_isSubmitting,
                 decoration: InputDecoration(
                   hintText: 'Describe the situation...',
-                  hintStyle: TextStyle(color: AppTheme.textLight.withOpacity(0.5)),
+                  hintStyle: TextStyle(color: AppTheme.textLight.withValues(alpha: 0.5)),
                   contentPadding: const EdgeInsets.all(24),
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
@@ -348,7 +368,7 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(24),
                   boxShadow: AppTheme.softShadow,
-                  border: Border.all(color: AppTheme.primaryBlue.withOpacity(0.1)),
+                  border: Border.all(color: AppTheme.primaryBlue.withValues(alpha: 0.1)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -371,14 +391,14 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
                     const SizedBox(height: 12),
                     _buildAnalysisRow('Suggested Dept', _aiAnalysis!["department"] ?? 'Municipal'),
                     const SizedBox(height: 12),
-                    _buildAnalysisRow('Fix Complexity', _aiAnalysis!["priority"]?.toUpperCase() ?? 'NORMAL'),
+                    _buildAnalysisRow('Fix Complexity', _selectedPriority.toUpperCase()), // Reflects user choice
                     const SizedBox(height: 24),
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: AppTheme.primaryBlue.withOpacity(0.05),
+                        color: AppTheme.primaryBlue.withValues(alpha: 0.05),
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: AppTheme.primaryBlue.withOpacity(0.1)),
+                        border: Border.all(color: AppTheme.primaryBlue.withValues(alpha: 0.1)),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -414,11 +434,11 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
                   backgroundColor: isAnalysisDone ? AppTheme.priorityGreen : AppTheme.primaryBlue,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
                   elevation: 5,
-                  shadowColor: (isAnalysisDone ? AppTheme.priorityGreen : AppTheme.primaryBlue).withOpacity(0.4),
+                  shadowColor: (isAnalysisDone ? AppTheme.priorityGreen : AppTheme.primaryBlue).withValues(alpha: 0.4),
                 ),
                 child: Text(
                   isAnalysisDone ? 'POST REPORT' : 'ANALYZE WITH AI',
-                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, letterSpacing: 1.5),
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, letterSpacing: 1.5, color: Colors.white),
                 ),
               ),
             ),

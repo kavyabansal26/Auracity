@@ -31,9 +31,11 @@ class _SplashScreenState extends State<SplashScreen> {
         // If it's a login transition, navigate to the dashboard
         context.go('/');
       } else {
-        // If it's initial boot, check auth state
+        // Check the new Supabase auth state
         final auth = context.read<AuthService>();
-        if (auth.isAuthenticated) {
+        
+        // If a user session exists in Supabase, go to home dashboard, otherwise go to login
+        if (auth.currentUser != null) {
           context.go('/');
         } else {
           context.go('/auth');
@@ -53,7 +55,7 @@ class _SplashScreenState extends State<SplashScreen> {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              AppTheme.primaryBlue.withOpacity(0.05),
+              AppTheme.primaryBlue.withValues(alpha: 0.05),
               Colors.white,
             ],
           ),

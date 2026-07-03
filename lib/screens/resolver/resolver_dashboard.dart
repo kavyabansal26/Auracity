@@ -3,12 +3,12 @@ import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:image_picker/image_picker.dart';
-import '../../services/firestore_service.dart';
 import '../../models/issue_model.dart';
 import '../../theme.dart';
 import '../../services/auth_service.dart';
 import '../../services/local_image_service.dart';
 import '../../services/supabase_service.dart';
+import '../../services/database_service.dart'; // FIXED: Imported DatabaseService
 import '../../services/ai_service.dart';
 import '../../services/location_service.dart';
 import '../../widgets/issue_image.dart';
@@ -40,7 +40,7 @@ class _ResolverDashboardState extends State<ResolverDashboard> {
         ),
       ),
       body: StreamBuilder<List<Issue>>(
-        stream: context.read<FirestoreService>().getLiveIssues(),
+        stream: context.read<DatabaseService>().getLiveIssues(), // FIXED: Changed to DatabaseService
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
@@ -171,7 +171,7 @@ class _ResolverDashboardState extends State<ResolverDashboard> {
                                    ...group.map((gi) => Padding(
                                      padding: const EdgeInsets.only(bottom: 4.0),
                                      child: Text('• ${gi.description}', style: const TextStyle(fontSize: 12, height: 1.4)),
-                                   )).toList(),
+                                   )),
                                  ],
                                ),
                              ),
@@ -245,7 +245,7 @@ class _ResolverDashboardState extends State<ResolverDashboard> {
                           decoration: BoxDecoration(
                             color: AppTheme.backgroundLight,
                             borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: AppTheme.primaryBlue.withOpacity(0.1), width: 2),
+                            border: Border.all(color: AppTheme.primaryBlue.withValues(alpha: 0.1), width: 2),
                           ),
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -260,7 +260,7 @@ class _ResolverDashboardState extends State<ResolverDashboard> {
                     else
                       Container(
                         padding: const EdgeInsets.symmetric(vertical: 16),
-                        decoration: BoxDecoration(color: AppTheme.priorityGreen.withOpacity(0.05), borderRadius: BorderRadius.circular(16)),
+                        decoration: BoxDecoration(color: AppTheme.priorityGreen.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(16)),
                         child: const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -290,9 +290,9 @@ class _ResolverDashboardState extends State<ResolverDashboard> {
                       Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          color: AppTheme.priorityRed.withOpacity(0.05),
+                          color: AppTheme.priorityRed.withValues(alpha: 0.05),
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: AppTheme.priorityRed.withOpacity(0.1)),
+                          border: Border.all(color: AppTheme.priorityRed.withValues(alpha: 0.1)),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -344,17 +344,23 @@ class _ResolverDashboardState extends State<ResolverDashboard> {
                         final String fileName = 'res_${issue.id}_${DateTime.now().millisecondsSinceEpoch}';
                         final String remoteUrl = await SupabaseService.uploadImage(fileName, imageBytes!, folder: 'resolutions');
 
-                        // 3. Finalize in Firestore (Batch with Salary & Rating)
+                        // 3. Finalize in DatabaseService (Batch with Salary & Rating)
                         final double payout = (audit['payoutReward'] ?? 0.0).toDouble();
                         final int rating = audit['workRating'] ?? 3;
-                        await context.read<FirestoreService>().finalizeResolutionBatch(group, remoteUrl, notesController.text, payout, rating);
                         
-                        Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                          behavior: SnackBarBehavior.floating,
-                          backgroundColor: AppTheme.priorityGreen,
-                          content: Text(payout > 0 ? 'Work verified! [Rating: $rating/5] Payout of ₹$payout processed.' : 'Work verified! Payout pending Admin review.'),
-                        ));
+                        // FIXED: Changed to DatabaseService
+                        if (context.mounted) {
+                          await context.read<DatabaseService>().finalizeResolutionBatch(group, remoteUrl, notesController.text, payout, rating);
+                        }
+                        
+                        if (context.mounted) {
+                          Navigator.pop(context);
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            behavior: SnackBarBehavior.floating,
+                            backgroundColor: AppTheme.priorityGreen,
+                            content: Text(payout > 0 ? 'Work verified! [Rating: $rating/5] Payout of ₹$payout processed.' : 'Work verified! Payout pending Admin review.'),
+                          ));
+                        }
                       } else {
                         // Reject based on AI feedback
                         setState(() {
@@ -364,7 +370,9 @@ class _ResolverDashboardState extends State<ResolverDashboard> {
                       }
                     } catch (e) {
                       setState(() => isVerifying = false);
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Verification failed: $e')));
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Verification failed: $e')));
+                      }
                     }
                   },
                   style: ElevatedButton.styleFrom(backgroundColor: AppTheme.priorityGreen),
@@ -378,4 +386,3 @@ class _ResolverDashboardState extends State<ResolverDashboard> {
     );
   }
 }
-

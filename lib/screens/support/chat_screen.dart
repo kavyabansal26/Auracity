@@ -64,8 +64,8 @@ class _ChatScreenState extends State<ChatScreen> {
             end: Alignment.bottomRight,
             colors: [
               Colors.white,
-              AppTheme.primaryBlue.withOpacity(0.05),
-              AppTheme.accentCyan.withOpacity(0.05),
+              AppTheme.primaryBlue.withValues(alpha: 0.05),
+              AppTheme.accentCyan.withValues(alpha: 0.05),
             ],
           ),
         ),
@@ -97,11 +97,11 @@ class _ChatScreenState extends State<ChatScreen> {
     return Container(
       padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top + 10, bottom: 20, left: 20, right: 20),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.8),
+        color: Colors.white.withValues(alpha: 0.8),
         borderRadius: const BorderRadius.vertical(bottom: Radius.circular(32)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 20,
             offset: const Offset(0, 10),
           )
@@ -158,7 +158,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           boxShadow: [
             BoxShadow(
-              color: (isBot ? Colors.black : AppTheme.primaryBlue).withOpacity(0.05),
+              color: (isBot ? Colors.black : AppTheme.primaryBlue).withValues(alpha: 0.05),
               blurRadius: 10,
               offset: const Offset(0, 4),
             )
@@ -182,7 +182,7 @@ class _ChatScreenState extends State<ChatScreen> {
       padding: const EdgeInsets.only(left: 24, bottom: 16),
       child: Row(
         children: [
-          Text('AuraBot is thinking', style: TextStyle(fontSize: 12, color: AppTheme.textLight.withOpacity(0.7))),
+          Text('AuraBot is thinking', style: TextStyle(fontSize: 12, color: AppTheme.textLight.withValues(alpha: 0.7))),
           const SizedBox(width: 8),
           const SizedBox(
             width: 12, height: 12,
@@ -207,7 +207,7 @@ class _ChatScreenState extends State<ChatScreen> {
             child: ActionChip(
               label: Text(actions[index]),
               backgroundColor: Colors.white,
-              side: BorderSide(color: AppTheme.primaryBlue.withOpacity(0.1)),
+              side: BorderSide(color: AppTheme.primaryBlue.withValues(alpha: 0.1)),
               labelStyle: GoogleFonts.inter(color: AppTheme.primaryBlue, fontSize: 12, fontWeight: FontWeight.bold),
               onPressed: () {
                 _controller.text = actions[index];
@@ -226,7 +226,7 @@ class _ChatScreenState extends State<ChatScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 20, offset: const Offset(0, -5))
+          BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 20, offset: const Offset(0, -5))
         ],
       ),
       child: Row(

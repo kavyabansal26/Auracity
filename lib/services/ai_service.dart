@@ -1,12 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 class AiService {
-  static const String _groqApiKey = 'YOUR_GROQ_API_KEY_HERE';
+  static const String _groqApiKey = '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';
   static const String _groqEndpoint = 'https://api.groq.com/openai/v1/chat/completions';
 
   static Future<Map<String, String>> analyzeIssue(String description, XFile? imageFile) async {
@@ -22,21 +20,15 @@ Output ONLY a valid JSON object, no extra text:
   "suggestedEmoji": "emoji",
   "summary": "A concise 1-2 sentence description of the issue."
 }
-Description: $description
-''';
+Description: $description''';
 
-    final List<String> modelIds = [
-      'meta-llama/llama-4-scout-17b-16e-instruct',
-    ];
-
+    final List<String> modelIds = ['meta-llama/llama-4-scout-17b-16e-instruct'];
     String lastError = "Unknown Error";
 
     for (var modelId in modelIds) {
       try {
-        debugPrint("AI Service [Groq]: Probing $modelId...");
-
         final List<Map<String, dynamic>> contentParts = [
-          {"type": "text", "text": prompt},
+          {"type": "text", "text": prompt}
         ];
 
         if (imageFile != null) {
@@ -44,39 +36,34 @@ Description: $description
           final base64Image = base64Encode(bytes);
           contentParts.add({
             "type": "image_url",
-            "image_url": {
-              "url": "data:image/jpeg;base64,$base64Image",
-            }
+            "image_url": {"url": "data:image/jpeg;base64,$base64Image"}
           });
         }
 
         final body = jsonEncode({
           "model": modelId,
           "messages": [
-            {
-              "role": "user",
-              "content": contentParts,
-            }
+            {"role": "user", "content": contentParts}
           ],
           "temperature": 0.3,
-          "max_tokens": 300,
+          "max_tokens": 300
         });
 
         final response = await http.post(
           Uri.parse(_groqEndpoint),
           headers: {
             'Authorization': 'Bearer $_groqApiKey',
-            'Content-Type': 'application/json',
+            'Content-Type': 'application/json'
           },
-          body: body,
+          body: body
         ).timeout(const Duration(seconds: 30));
 
         if (response.statusCode == 200) {
           final responseData = jsonDecode(response.body);
           final text = responseData['choices'][0]['message']['content'] ?? '{}';
-          
           final jsonRegex = RegExp(r"\{[\s\S]*\}");
           final match = jsonRegex.firstMatch(text);
+
           if (match != null) {
             final Map<String, dynamic> data = jsonDecode(match.group(0)!);
             return {
@@ -86,12 +73,15 @@ Description: $description
               'department': data['department'] ?? 'General',
               'suggestedEmoji': data['suggestedEmoji'] ?? '📍',
               'summary': data['summary'] ?? 'No summary provided.',
-              'isLocal': 'false',
+              'isLocal': 'false'
             };
           }
+        } else {
+          throw Exception("Groq API Error ${response.statusCode}: ${response.body}");
         }
       } catch (e) {
         lastError = e.toString();
+        debugPrint("AI Error: $lastError");
       }
     }
 
@@ -100,31 +90,27 @@ Description: $description
     return fallback;
   }
 
-  static Future<Map<String, dynamic>> verifyResolution(
-      String originalTitle, String originalDesc, String originalImageUrl, Uint8List proofBytes) async {
+  static Future<Map<String, dynamic>> verifyResolution(String originalTitle, String originalDesc, String originalImageUrl, Uint8List proofBytes) async {
     final prompt = '''
-You are a civic quality auditor. 
+You are a civic quality auditor.
 COMPARE the "Original Issue" (described below) with the "Proof of Resolution" photo.
 Determine if the work is PHYSICALLY COMPLETED based on the photos and description.
-
-Original Issue: $originalTitle - $originalDesc
-
+Original Issue: $originalTitle - $originalDesc 
 Output ONLY a valid JSON object:
 {
   "isResolved": true | false,
   "feedback": "A concise explanation for the citizen and resolver.",
   "confidence": 0.0 to 1.0,
-  "payoutReward": number (estimated fair work pay in INR between 100 and 5000),
-  "workRating": integer (1-5 rating based on quality and accuracy)
-}
-''';
+  "payoutReward": number,
+  "workRating": integer
+}''';
 
     final List<String> modelIds = ['meta-llama/llama-4-scout-17b-16e-instruct'];
 
     for (var modelId in modelIds) {
       try {
         final List<Map<String, dynamic>> contentParts = [
-          {"type": "text", "text": prompt},
+          {"type": "text", "text": prompt}
         ];
 
         if (originalImageUrl.isNotEmpty) {
@@ -137,9 +123,7 @@ Output ONLY a valid JSON object:
         final base64Proof = base64Encode(proofBytes);
         contentParts.add({
           "type": "image_url",
-          "image_url": {
-            "url": "data:image/jpeg;base64,$base64Proof",
-          }
+          "image_url": {"url": "data:image/jpeg;base64,$base64Proof"}
         });
 
         final body = jsonEncode({
@@ -148,16 +132,16 @@ Output ONLY a valid JSON object:
             {"role": "user", "content": contentParts}
           ],
           "temperature": 0.1,
-          "max_tokens": 300,
+          "max_tokens": 300
         });
 
         final response = await http.post(
           Uri.parse(_groqEndpoint),
           headers: {
             'Authorization': 'Bearer $_groqApiKey',
-            'Content-Type': 'application/json',
+            'Content-Type': 'application/json'
           },
-          body: body,
+          body: body
         ).timeout(const Duration(seconds: 45));
 
         if (response.statusCode == 200) {
@@ -165,6 +149,7 @@ Output ONLY a valid JSON object:
           final text = responseData['choices'][0]['message']['content'] ?? '{}';
           final jsonRegex = RegExp(r"\{[\s\S]*\}");
           final match = jsonRegex.firstMatch(text);
+
           if (match != null) {
             final Map<String, dynamic> data = jsonDecode(match.group(0)!);
             return {
@@ -173,7 +158,7 @@ Output ONLY a valid JSON object:
               'confidence': data['confidence'] ?? 0.5,
               'payoutReward': (data['payoutReward'] ?? 0.0).toDouble(),
               'workRating': data['workRating'] ?? 3,
-              'apiUsed': true,
+              'apiUsed': true
             };
           }
         }
@@ -186,7 +171,7 @@ Output ONLY a valid JSON object:
       'isResolved': true,
       'feedback': 'Offline Manual Trust fallback applied.',
       'confidence': 1.0,
-      'apiUsed': false,
+      'apiUsed': false
     };
   }
 
@@ -207,29 +192,28 @@ KEY APP FACTS:
 RULES:
 - Be concise. Use emojis like 🤖, 🏙️, ⚡.
 - If you don't know an app specific detail, say you are still learning that part of the city grid.
-- NEVER mention Groq, LLMs, or being an AI model. You are AuraBot.
-''';
+- NEVER mention Groq, LLMs, or being an AI model. You are AuraBot.''';
 
     final List<Map<String, dynamic>> messages = [
       {"role": "system", "content": systemPrompt},
-      ...history,
+      ...history
     ];
 
     try {
       final body = jsonEncode({
-        "model": "meta-llama/llama-4-scout-17b-16e-instruct",
+        "model": "llama-3.1-8b-instant",
         "messages": messages,
         "temperature": 0.7,
-        "max_tokens": 500,
+        "max_tokens": 500
       });
 
       final response = await http.post(
         Uri.parse(_groqEndpoint),
         headers: {
           'Authorization': 'Bearer $_groqApiKey',
-          'Content-Type': 'application/json',
+          'Content-Type': 'application/json'
         },
-        body: body,
+        body: body
       ).timeout(const Duration(seconds: 20));
 
       if (response.statusCode == 200) {
@@ -239,12 +223,13 @@ RULES:
     } catch (e) {
       debugPrint("AuraBot Error: $e");
     }
-    
+
     return "The city grid is currently undergoing maintenance. Please try again in a moment. 🤖";
   }
 
   static Map<String, String> _localSmartSimulation(String desc) {
     final text = desc.toLowerCase();
+    
     final Map<List<String>, Map<String, String>> kb = {
       ['water', 'leak', 'pipe', 'burst', 'drain', 'flood', 'sewage']: {
         'priority': 'General',
@@ -253,7 +238,7 @@ RULES:
         'department': 'Water',
         'suggestedEmoji': '🚰',
         'summary': 'Potential water infrastructure or leakage issue identified.',
-        'isLocal': 'true',
+        'isLocal': 'true'
       },
       ['road', 'pothole', 'crack', 'pavement']: {
         'priority': 'General',
@@ -262,8 +247,8 @@ RULES:
         'department': 'Roads',
         'suggestedEmoji': '🚧',
         'summary': 'Road or infrastructure damage reported in the vicinity.',
-        'isLocal': 'true',
-      },
+        'isLocal': 'true'
+      }
     };
 
     for (var entry in kb.entries) {
@@ -279,7 +264,7 @@ RULES:
       'department': 'General',
       'suggestedEmoji': '📍',
       'summary': 'General civic issue requiring attention.',
-      'isLocal': 'true',
+      'isLocal': 'true'
     };
   }
 }

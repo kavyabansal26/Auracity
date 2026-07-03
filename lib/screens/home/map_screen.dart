@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' as ui;
+import 'dart:ui';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -9,14 +9,21 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:go_router/go_router.dart';
 import 'dart:math' as math;
+
 import '../../services/location_service.dart';
-import '../../services/firestore_service.dart';
+import '../../services/database_service.dart';
 import '../../models/issue_model.dart';
+import '../../models/user_model.dart'; 
 import '../../theme.dart';
 import '../../services/auth_service.dart';
-import '../../services/local_image_service.dart';
 import '../../widgets/issue_image.dart';
 import '../../widgets/emoji_rain.dart';
+
+// Screen Imports
+import '../report/resolve_issue_screen.dart'; 
+import '../profile/profile_screen.dart'; 
+import '../leaderboard/leaderboard_screen.dart'; 
+import 'activity_feed_screen.dart';
 
 class IssueClusterData {
   final LatLng latLng;
@@ -93,19 +100,19 @@ class _MapScreenState extends State<MapScreen> {
       _isLocating = true;
     }
     _determinePosition();
-    _issueSubscription = context.read<FirestoreService>().getLiveIssues().listen((issues) {
+    
+    _issueSubscription = context.read<DatabaseService>().getLiveIssues().listen((issues) {
       if (!_isDisposed && mounted) {
         _rawIssues = issues;
         _buildMarkers();
         setState(() => _isLoading = false);
       }
     });
-
-    _moodSubscription = context.read<FirestoreService>().getMajorityMoodStream().listen((emoji) {
+    
+    _moodSubscription = context.read<DatabaseService>().getMajorityMoodStream().listen((emoji) {
       if (!_isDisposed && mounted) {
         setState(() => _currentMoodEmoji = emoji);
         
-        // "Welcome Rain": Trigger rain based on majority sentiment
         if (_isFirstMoodEvent) {
           _isFirstMoodEvent = false;
           Future.delayed(const Duration(milliseconds: 1200), () {
@@ -121,7 +128,6 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Cache devicePixelRatio so we don't call MediaQuery inside async methods
     _devicePixelRatio = kIsWeb ? 1.0 : MediaQuery.of(context).devicePixelRatio;
   }
 
@@ -154,14 +160,12 @@ class _MapScreenState extends State<MapScreen> {
       }
       
       List<ClusterRenderData> pts = [];
-      
       final double ratio = _devicePixelRatio;
       
       for (var c in _currentClusters) {
         if (_isDisposed || !mounted) break;
         final screenCoord = await controller.getScreenCoordinate(c.latLng);
         
-        // Double check after async call
         if (_isDisposed || !mounted) break;
         
         pts.add(ClusterRenderData(
@@ -186,8 +190,6 @@ class _MapScreenState extends State<MapScreen> {
       }
     }
   }
-
-  // Removed _spreadOverlappingMarkers as we now aggregate into single points instead of fanning out.
 
   Future<void> _determinePosition() async {
     try {
@@ -224,7 +226,6 @@ class _MapScreenState extends State<MapScreen> {
   void _buildMarkers() async {
     if (_isDisposed || !mounted) return;
     
-    // Zoom Visibility: Hide markers if fully zoomed out
     if (_currentZoom < 10.0) {
       if (mounted && !_isDisposed) {
         setState(() {
@@ -237,16 +238,11 @@ class _MapScreenState extends State<MapScreen> {
     }
 
     Set<Marker> newMarkers = <Marker>{};
-    List<Issue> openIssues = _rawIssues.where((i) => i.status != 'resolved').toList();
-
-    List<Issue> unclustered = List.from(openIssues);
+    List<Issue> unclustered = List.from(_rawIssues);
     List<IssueClusterData> clusters = [];
 
-    // Dynamic distance threshold: Closer zoom = smaller cluster radius
-    // Base 150m at zoom 18. Doubles every zoom level out.
     double clusterRadiusMeters = 150.0 * math.pow(2, math.max(0.0, 18.0 - _currentZoom));
 
-    // Location-based Clustering! (Groups different emojis if they are at the same spot)
     while (unclustered.isNotEmpty) {
       Issue current = unclustered.removeAt(0);
       List<Issue> group = [current];
@@ -261,12 +257,12 @@ class _MapScreenState extends State<MapScreen> {
       
       double avgLat = group.map((i) => i.latitude).reduce((a, b) => a + b) / group.length;
       double avgLng = group.map((i) => i.longitude).reduce((a, b) => a + b) / group.length;
-      
       int groupUpvotes = group.fold(0, (sum, i) => sum + i.upvotes);
       
-      // Smart emoji selection: use issue emoji if all match, else use cluster icon
+      bool isFullyResolved = group.every((i) => i.status == 'resolved');
+      
       Set<String> uniqueEmojis = group.map((i) => i.emoji).toSet();
-      String clusterEmoji = uniqueEmojis.length == 1 ? uniqueEmojis.first : '💠';
+      String clusterEmoji = isFullyResolved ? '✅' : (uniqueEmojis.length == 1 ? uniqueEmojis.first : '📍');
 
       clusters.add(IssueClusterData(
         latLng: LatLng(avgLat, avgLng),
@@ -277,13 +273,12 @@ class _MapScreenState extends State<MapScreen> {
       ));
     }
 
-    // Creating Invisible Markers for Tap Handling
     for (var c in clusters) {
       if (_isDisposed || !mounted) return;
       newMarkers.add(Marker(
         markerId: MarkerId(c.issues.first.id),
         position: c.latLng,
-        alpha: 0.0, // Totally invisible, MapOverlayPainter handles visual
+        alpha: 0.0, 
         onTap: () => _showIssueDetailsBottomSheet(c.issues),
       ));
     }
@@ -298,28 +293,54 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _showIssueDetailsBottomSheet(List<Issue> issues) {
+    final dbService = context.read<DatabaseService>();
+    final userId = context.read<AuthService>().currentUserId;
+
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (context) {
+      builder: (sheetContext) {
         Issue? selectedIssue;
-        // If there's only one issue, default to showing its details
         if (issues.length == 1) selectedIssue = issues.first;
 
         return StatefulBuilder(
           builder: (context, setSheetState) {
-            return Container(
-              constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.8),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
-                boxShadow: AppTheme.softShadow,
-              ),
-              child: selectedIssue != null 
-                ? _buildSingleIssueDetail(selectedIssue!, issues.length > 1 ? () => setSheetState(() => selectedIssue = null) : null)
-                : _buildMultiIssueList(issues, (issue) => setSheetState(() => selectedIssue = issue)),
-            ).animate().slideY(begin: 1, end: 0, duration: 400.ms, curve: Curves.easeOutCubic);
+            return StreamBuilder<UserModel?>(
+              stream: userId != null ? dbService.getUserProfile(userId) : Stream.value(null),
+              builder: (context, snapshot) {
+                final user = snapshot.data;
+                final bool isAdmin = user?.role == 'admin';
+                final bool canResolve = isAdmin || user?.role == 'resolver';
+
+                return Container(
+                  constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+                    boxShadow: AppTheme.softShadow,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        margin: const EdgeInsets.only(top: 12, bottom: 8),
+                        height: 5, width: 40,
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      Flexible(
+                        child: selectedIssue != null 
+                          ? _buildSingleIssueDetail(selectedIssue!, issues.length > 1 ? () => setSheetState(() => selectedIssue = null) : null, canResolve, isAdmin)
+                          : _buildMultiIssueList(issues, (issue) => setSheetState(() => selectedIssue = issue)),
+                      ),
+                    ],
+                  ),
+                ).animate().slideY(begin: 1, end: 0, duration: 400.ms, curve: Curves.easeOutCubic);
+              }
+            );
           }
         );
       },
@@ -327,7 +348,6 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Widget _buildMultiIssueList(List<Issue> issues, Function(Issue) onSelect) {
-    // Group issues by emoji + title to collapse duplicates in the UI
     final Map<String, List<Issue>> grouped = {};
     for (var issue in issues) {
       final key = '${issue.emoji}_${issue.title}';
@@ -340,7 +360,7 @@ class _MapScreenState extends State<MapScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.only(left: 32, right: 32, top: 32, bottom: 16),
+          padding: const EdgeInsets.only(left: 32, right: 32, top: 16, bottom: 16),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -371,7 +391,7 @@ class _MapScreenState extends State<MapScreen> {
               return ListTile(
                 onTap: () => onSelect(issue),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                tileColor: AppTheme.backgroundLight.withOpacity(0.5),
+                tileColor: AppTheme.backgroundLight.withValues(alpha: 0.5),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 leading: Text(issue.emoji, style: const TextStyle(fontSize: 28)),
                 title: Row(
@@ -385,7 +405,7 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                   ],
                 ),
-                subtitle: Text(issue.department, style: TextStyle(color: AppTheme.primaryBlue, fontWeight: FontWeight.w600, fontSize: 11)),
+                subtitle: Text(issue.department, style: const TextStyle(color: AppTheme.primaryBlue, fontWeight: FontWeight.w600, fontSize: 11)),
                 trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textLight),
               );
             },
@@ -396,44 +416,138 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  Widget _buildSingleIssueDetail(Issue issue, VoidCallback? onBack) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(32),
+  Widget _buildSingleIssueDetail(Issue issue, VoidCallback? onBack, bool canResolve, bool isAdmin) {
+    return StatefulBuilder(
+      builder: (context, setLocalState) {
+        bool hasUpvotedLocally = false;
+
+        return SingleChildScrollView(
+          padding: const EdgeInsets.only(left: 32, right: 32, top: 16, bottom: 40),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  if (onBack != null) 
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back_ios, size: 20),
-                      onPressed: onBack,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
+              if (onBack != null) 
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: GestureDetector(
+                    onTap: onBack,
+                    child: Row(
+                      children: [
+                        const Icon(Icons.arrow_back_ios, size: 14, color: AppTheme.primaryBlue),
+                        const SizedBox(width: 4),
+                        Text('Back to Cluster', style: GoogleFonts.inter(color: AppTheme.primaryBlue, fontWeight: FontWeight.bold, fontSize: 12)),
+                      ],
                     ),
-                  if (onBack != null) const SizedBox(width: 16),
-                  Text(issue.emoji, style: const TextStyle(fontSize: 40)),
+                  ),
+                ),
+                
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.backgroundLight,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(issue.emoji, style: const TextStyle(fontSize: 40)),
+                  ),
                   const SizedBox(width: 16),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(issue.title, style: Theme.of(context).textTheme.titleLarge),
-                        Text(issue.department, style: TextStyle(color: AppTheme.primaryBlue, fontWeight: FontWeight.bold, fontSize: 12)),
+                        Text(issue.title, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900)),
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(color: AppTheme.primaryBlue.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
+                          child: Text(issue.department.toUpperCase(), style: const TextStyle(color: AppTheme.primaryBlue, fontWeight: FontWeight.w900, fontSize: 10, letterSpacing: 1)),
+                        ),
                       ],
                     ),
                   ),
                 ],
               ),
+              
               const SizedBox(height: 24),
-              Text('Description', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textDark.withOpacity(0.5), fontSize: 12)),
+              
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [AppTheme.textDark, const Color(0xFF1A1A2E)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: [
+                    BoxShadow(color: AppTheme.textDark.withValues(alpha: 0.2), blurRadius: 15, offset: const Offset(0, 8))
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.1), shape: BoxShape.circle),
+                      child: const Icon(Icons.monitor_heart_rounded, color: AppTheme.accentCyan, size: 28)
+                        .animate(onPlay: (c) => c.repeat(reverse: true)).scale(begin: const Offset(1,1), end: const Offset(1.1, 1.1), duration: 800.ms),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('CIVIC PULSE', style: GoogleFonts.inter(color: Colors.white70, fontWeight: FontWeight.w900, fontSize: 10, letterSpacing: 1.5)),
+                          const SizedBox(height: 2),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text('${issue.upvotes + (hasUpvotedLocally ? 1 : 0)}', style: GoogleFonts.outfit(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
+                              const SizedBox(width: 6),
+                              const Text('Citizens verified this', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    // 💡 LOCKED UPVOTE BUTTON
+                    GestureDetector(
+                      onTap: hasUpvotedLocally || _isUpdating ? null : () async {
+                        setLocalState(() {
+                          hasUpvotedLocally = true;
+                          _isUpdating = true;
+                        });
+                        await context.read<DatabaseService>().upvoteIssue(issue.id);
+                        if (mounted) {
+                          setLocalState(() => _isUpdating = false);
+                        }
+                      },
+                      child: AnimatedContainer(
+                        duration: 300.ms,
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: (hasUpvotedLocally || _isUpdating) ? Colors.white.withValues(alpha: 0.1) : AppTheme.primaryBlue,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: (hasUpvotedLocally || _isUpdating) ? Colors.white30 : AppTheme.accentCyan, width: 2),
+                        ),
+                        child: Text(
+                          _isUpdating ? '...' : (hasUpvotedLocally ? 'VERIFIED' : 'VERIFY'),
+                          style: TextStyle(color: (hasUpvotedLocally || _isUpdating) ? Colors.white54 : Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ).animate().fadeIn(delay: 200.ms).slideY(begin: 0.2, end: 0),
+
+              const SizedBox(height: 24),
+              Text('Description', style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textDark.withValues(alpha: 0.5), fontSize: 12)),
               const SizedBox(height: 4),
-              Text(issue.description, style: Theme.of(context).textTheme.bodyLarge),
-              if (issue.imageUrl.isNotEmpty) ...[
+              Text(issue.description, style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.5)),
+              
+              if (issue.imageUrl.isNotEmpty && issue.imageUrl.startsWith('http')) ...[
                 const SizedBox(height: 24),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(24),
@@ -444,14 +558,15 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                 ),
               ],
+              
               if (issue.aiSummary != null && issue.aiSummary!.isNotEmpty) ...[
                 const SizedBox(height: 24),
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: AppTheme.primaryBlue.withOpacity(0.05),
+                    color: AppTheme.primaryBlue.withValues(alpha: 0.05),
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppTheme.primaryBlue.withOpacity(0.1)),
+                    border: Border.all(color: AppTheme.primaryBlue.withValues(alpha: 0.1)),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -472,16 +587,87 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                 ),
               ],
+              
               const SizedBox(height: 32),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(60)),
+              
+              if (issue.status != 'resolved' && canResolve) ...[
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.priorityGreen,
+                    minimumSize: const Size.fromHeight(60),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                    elevation: 0,
+                  ),
+                  onPressed: () {
+                    Navigator.pop(context); 
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => ResolveIssueScreen(issue: issue)),
+                    );
+                  }, 
+                  child: const Text('FIX THIS ISSUE', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 1.5))
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              if (isAdmin) ...[
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.priorityRed,
+                    minimumSize: const Size.fromHeight(60),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                    elevation: 0,
+                  ),
+                  onPressed: () async {
+                    bool confirm = await showDialog(
+                      context: context,
+                      builder: (dialogContext) => AlertDialog(
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                        title: Text('Delete Record?', style: GoogleFonts.outfit(fontWeight: FontWeight.bold)),
+                        content: const Text('This will permanently erase this issue from the city database. This action cannot be undone.'),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialogContext, false), 
+                            child: const Text('CANCEL', style: TextStyle(color: AppTheme.textLight, fontWeight: FontWeight.bold))
+                          ),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.priorityRed,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            onPressed: () => Navigator.pop(dialogContext, true), 
+                            child: const Text('DELETE', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))
+                          ),
+                        ],
+                      )
+                    ) ?? false;
+
+                    if (confirm && context.mounted) {
+                      Navigator.pop(context); 
+                      await context.read<DatabaseService>().withdrawIssue(issue.id);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Issue successfully deleted from the database.'))
+                      );
+                    }
+                  }, 
+                  child: const Text('DELETE RECORD (ADMIN)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 1.5))
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(60),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                  side: BorderSide(color: AppTheme.textLight.withValues(alpha: 0.2), width: 2),
+                ),
                 onPressed: () => Navigator.pop(context), 
-                child: const Text('DISMISS')
+                child: const Text('DISMISS', style: TextStyle(color: AppTheme.textLight, fontWeight: FontWeight.bold))
               )
             ],
           ),
-        ),
-      ],
+        );
+      }
     );
   }
 
@@ -494,8 +680,7 @@ class _MapScreenState extends State<MapScreen> {
             key: _mapKey, 
             initialCameraPosition: _initialPosition,
             onMapCreated: _onMapCreated,
-            markers: _markers, // These are invisible tap zones
-            // Removed redundant geofencing circles
+            markers: _markers, 
             myLocationEnabled: true,
             myLocationButtonEnabled: false,
             buildingsEnabled: true,
@@ -527,7 +712,7 @@ class _MapScreenState extends State<MapScreen> {
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [Colors.white, AppTheme.primaryBlue.withOpacity(0.1)],
+                  colors: [Colors.white, AppTheme.primaryBlue.withValues(alpha: 0.1)],
                 ),
               ),
               child: Center(
@@ -548,7 +733,6 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
 
-          // High-performance overlay drawing the raw emojis directly onto the screen without backgrounds
           RepaintBoundary(
             child: IgnorePointer(
               child: CustomPaint(
@@ -557,38 +741,120 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
           ),
-
+          
           SafeArea(
             child: Align(
               alignment: Alignment.topCenter,
-              child: Container(
-                margin: const EdgeInsets.only(top: 16),
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(30),
-                  boxShadow: AppTheme.softShadow,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: StreamBuilder<List<Issue>>(
+                  stream: context.read<DatabaseService>().getLiveIssues(),
+                  builder: (context, snapshot) {
+                    if (!snapshot.hasData || snapshot.data!.isEmpty) return const SizedBox.shrink();
+                    final latestIssue = snapshot.data!.last;
+                    final isResolved = latestIssue.status == 'resolved';
+                    final actionText = isResolved ? 'was fixed!' : 'was reported';
+                    final iconColor = isResolved ? AppTheme.priorityGreen : AppTheme.primaryBlue;
+
+                    return GestureDetector(
+                      onTap: () {
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => const ActivityFeedScreen()));
+                      },
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(30),
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.8),
+                              borderRadius: BorderRadius.circular(30),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.5)),
+                              boxShadow: [
+                                BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10, offset: const Offset(0, 4))
+                              ]
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(isResolved ? Icons.check_circle : Icons.campaign, color: iconColor, size: 16)
+                                  .animate(onPlay: (c) => c.repeat(reverse: true)).scale(begin: const Offset(1,1), end: const Offset(1.2, 1.2), duration: 800.ms),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${latestIssue.emoji} ${latestIssue.title} $actionText',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppTheme.textDark),
+                                ),
+                                const SizedBox(width: 6),
+                                const Icon(Icons.chevron_right, size: 16, color: AppTheme.textLight),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ).animate().slideY(begin: -1, end: 0, duration: 600.ms, curve: Curves.easeOutBack),
+                    );
+                  }
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Image.asset('assets/images/logo.png', height: 28),
-                    const SizedBox(width: 8),
-                    Text('AuraCity', style: GoogleFonts.outfit(color: AppTheme.textDark, fontWeight: FontWeight.w900, fontSize: 18)),
-                  ],
-                ),
-              ).animate().slideY(begin: -1, end: 0, duration: 600.ms, curve: Curves.easeOutCubic),
+              ),
             ),
           ),
 
-          // Action Column (AuraBot + Report)
+          SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 16, right: 20),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GestureDetector(
+                      onTap: () {
+                        Navigator.push(
+                          context, 
+                          MaterialPageRoute(builder: (context) => const LeaderboardScreen())
+                        );
+                      },
+                      child: Container(
+                        width: 48, height: 48,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                          boxShadow: AppTheme.softShadow,
+                        ),
+                        child: const Icon(Icons.emoji_events_rounded, color: AppTheme.priorityYellow, size: 26),
+                      ),
+                    ).animate().slideX(begin: 1, end: 0, duration: 600.ms, curve: Curves.easeOutCubic),
+                    
+                    const SizedBox(width: 12),
+                    
+                    GestureDetector(
+                      onTap: () {
+                        Navigator.push(
+                          context, 
+                          MaterialPageRoute(builder: (context) => const ProfileScreen())
+                        );
+                      },
+                      child: Container(
+                        width: 48, height: 48,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                          boxShadow: AppTheme.softShadow,
+                        ),
+                        child: const Icon(Icons.person_outline_rounded, color: AppTheme.primaryBlue, size: 26),
+                      ),
+                    ).animate().slideX(begin: 1, end: 0, delay: 100.ms, duration: 600.ms, curve: Curves.easeOutCubic),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
           Positioned(
             right: 20,
             bottom: 110,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // AuraBot Floating Trigger
                 GestureDetector(
                   onTap: () => context.push('/chat'),
                   child: Container(
@@ -602,7 +868,7 @@ class _MapScreenState extends State<MapScreen> {
                       shape: BoxShape.circle,
                       boxShadow: [
                         BoxShadow(
-                          color: AppTheme.primaryBlue.withOpacity(0.3),
+                          color: AppTheme.primaryBlue.withValues(alpha: 0.3),
                           blurRadius: 15,
                           offset: const Offset(0, 8),
                         )
@@ -619,7 +885,14 @@ class _MapScreenState extends State<MapScreen> {
                   FloatingActionButton(
                     onPressed: () {
                       if (_currentPosition != null) {
-                        context.push('/report', extra: {'lat': _currentPosition!.latitude, 'lng': _currentPosition!.longitude});
+                        context.push('/report', extra: {
+                          'latitude': _currentPosition!.latitude, 
+                          'longitude': _currentPosition!.longitude
+                        });
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Please wait for GPS location to resolve...'))
+                        );
                       }
                     },
                     backgroundColor: AppTheme.primaryBlue,
@@ -630,10 +903,8 @@ class _MapScreenState extends State<MapScreen> {
             ),
           ),
 
-          // Emoji Rain Layer
           EmojiRain(key: _rainKey),
 
-          // Mood Picker (Bottom Left)
           Positioned(
             left: 20,
             bottom: 110,
@@ -647,7 +918,7 @@ class _MapScreenState extends State<MapScreen> {
                   const SizedBox(height: 12),
                   _buildMoodButton('😐', Colors.amber, 'moderate'),
                   const SizedBox(height: 12),
-                  _buildMoodButton('😠', Colors.red, 'angry'),
+                  _buildMoodButton('😡', Colors.red, 'angry'),
                   const SizedBox(height: 12),
                 ],
                 GestureDetector(
@@ -682,10 +953,8 @@ class _MapScreenState extends State<MapScreen> {
           _currentMoodEmoji = emoji;
         });
         
-        // Record individual vote for majority calculation (2hr window)
         final userId = context.read<AuthService>().currentUserId ?? 'anon_${DateTime.now().millisecondsSinceEpoch}';
-        context.read<FirestoreService>().updateUserMoodVote(userId, emoji);
-        
+        context.read<DatabaseService>().updateUserMoodVote(userId, emoji);
         _rainKey.currentState?.startRain(emoji);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           behavior: SnackBarBehavior.floating,
@@ -697,7 +966,7 @@ class _MapScreenState extends State<MapScreen> {
       child: Container(
         width: 48, height: 48,
         decoration: BoxDecoration(
-          color: color.withOpacity(0.1),
+          color: color.withValues(alpha: 0.1),
           shape: BoxShape.circle,
           border: Border.all(color: color, width: 2),
         ),
@@ -716,36 +985,30 @@ class MapOverlayPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final TextPainter tp = TextPainter(textDirection: TextDirection.ltr);
-
     final Paint badgeBgPaint = Paint()..color = AppTheme.priorityRed;
     final TextPainter badgeTp = TextPainter(textDirection: TextDirection.ltr);
 
     for (var p in renderPoints) {
-      // Draw Urgency Heat Zones for high-density clusters
       if (p.count >= 3) {
-        Color zoneColor = p.count >= 7 ? Colors.red.withOpacity(0.3) : Colors.amber.withOpacity(0.3);
+        Color zoneColor = p.count >= 7 ? Colors.red.withValues(alpha: 0.3) : Colors.amber.withValues(alpha: 0.3);
         Color strokeColor = p.count >= 7 ? Colors.red : Colors.amber;
         
-        double zoneRadius = 50.0 + (p.count * 3.0); // Radius grows with count
+        double zoneRadius = 50.0 + (p.count * 3.0); 
         
         final Paint zonePaint = Paint()
           ..color = zoneColor
           ..style = PaintingStyle.fill;
           
         final Paint zoneStroke = Paint()
-          ..color = strokeColor.withOpacity(0.8)
+          ..color = strokeColor.withValues(alpha: 0.8)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.0;
           
         canvas.drawCircle(p.point, zoneRadius, zonePaint);
         canvas.drawCircle(p.point, zoneRadius, zoneStroke);
       }
-
-      // Zoom-based scale: zoom 18 is 1.0x reference, each zoom level ≈ 15% change
-      // Clamp the multiplier so emojis don't vanish or become absurdly large
-      double zoomMultiplier = math.pow(1.15, zoomLevel - 18.0).toDouble().clamp(0.4, 1.8);
       
-      // Dynamic emoji size: starts small, grows with complaints + upvotes + zoom
+      double zoomMultiplier = math.pow(1.15, zoomLevel - 18.0).toDouble().clamp(0.4, 1.8);
       double baseSize = 24.0 + ((p.count - 1) * 4.0) + (p.totalUpvotes / 2.0);
       baseSize = baseSize.clamp(24.0, 72.0);
       double emojiSize = baseSize * zoomMultiplier;
@@ -756,7 +1019,6 @@ class MapOverlayPainter extends CustomPainter {
       tp.layout();
       tp.paint(canvas, p.point - Offset(tp.width / 2, tp.height / 2));
 
-      // Draw Cluster Badge (if multiple identical issues in area)
       if (p.count > 1) {
         String badgeText = '${p.count}x';
         badgeTp.text = TextSpan(text: badgeText, style: const TextStyle(fontSize: 14, color: Colors.white, fontWeight: FontWeight.bold));
@@ -770,6 +1032,7 @@ class MapOverlayPainter extends CustomPainter {
       }
     }
   }
+  
   @override
   bool shouldRepaint(MapOverlayPainter oldDelegate) {
     if (zoomLevel != oldDelegate.zoomLevel) return true;
@@ -777,7 +1040,9 @@ class MapOverlayPainter extends CustomPainter {
     for (int i = 0; i < renderPoints.length; i++) {
         if (renderPoints[i].point != oldDelegate.renderPoints[i].point || 
             renderPoints[i].count != oldDelegate.renderPoints[i].count ||
-            renderPoints[i].totalUpvotes != oldDelegate.renderPoints[i].totalUpvotes) return true;
+            renderPoints[i].totalUpvotes != oldDelegate.renderPoints[i].totalUpvotes) {
+          return true;
+        }
     }
     return false;
   }

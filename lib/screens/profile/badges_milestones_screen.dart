@@ -3,7 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
 import '../../services/auth_service.dart';
-import '../../services/firestore_service.dart';
+import '../../services/database_service.dart'; 
 import '../../models/user_model.dart';
 import '../../theme.dart';
 import 'package:go_router/go_router.dart';
@@ -23,16 +23,16 @@ class BadgesMilestonesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthService>();
-    final db = context.read<FirestoreService>();
+    final db = context.read<DatabaseService>(); 
     final userId = auth.currentUserId;
 
     return StreamBuilder<UserModel?>(
       stream: userId != null ? db.getUserProfile(userId) : Stream.value(null),
       builder: (context, snapshot) {
         final user = snapshot.data;
-        final points = user?.points ?? 0;
+        // FIXED: Changed 'points' to 'engagementPoints' to match our UserModel
+        final points = user?.engagementPoints ?? 0;
 
-        // Calculate next milestone
         Map<String, dynamic>? nextMilestone;
         for (var m in badgeMilestones) {
           if (points < m['points']) {
@@ -55,15 +55,12 @@ class BadgesMilestonesScreen extends StatelessWidget {
           body: CustomScrollView(
             physics: const BouncingScrollPhysics(),
             slivers: [
-              // Next Milestone Card
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(24.0),
                   child: _buildProgressCard(points, nextMilestone),
                 ),
               ),
-
-              // Hero Header
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
@@ -79,14 +76,12 @@ class BadgesMilestonesScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text('Earn points by reporting issues, verification tasks, and community engagement.',
-                        style: TextStyle(color: AppTheme.textLight, fontSize: 13, height: 1.5),
+                        style: const TextStyle(color: AppTheme.textLight, fontSize: 13, height: 1.5),
                       ),
                     ],
                   ),
                 ),
               ),
-
-              // Badges Grid/List
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
                 sliver: SliverList(
@@ -112,7 +107,6 @@ class BadgesMilestonesScreen extends StatelessWidget {
     double progress = 1.0;
     int pointsNeeded = 0;
     if (next != null) {
-      // Find previous milestone points
       int prevPoints = 0;
       int nextIndex = badgeMilestones.indexOf(next);
       if (nextIndex > 0) {
@@ -135,7 +129,7 @@ class BadgesMilestonesScreen extends StatelessWidget {
         ),
         borderRadius: BorderRadius.circular(28),
         boxShadow: [
-          BoxShadow(color: AppTheme.primaryBlue.withOpacity(0.3), blurRadius: 20, offset: const Offset(0, 10))
+          BoxShadow(color: AppTheme.primaryBlue.withValues(alpha: 0.3), blurRadius: 20, offset: const Offset(0, 10))
         ],
       ),
       child: Column(
@@ -147,14 +141,14 @@ class BadgesMilestonesScreen extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('YOUR SCORE', style: GoogleFonts.inter(color: Colors.white.withOpacity(0.8), fontWeight: FontWeight.bold, fontSize: 10, letterSpacing: 1)),
+                  Text('YOUR SCORE', style: GoogleFonts.inter(color: Colors.white.withValues(alpha: 0.8), fontWeight: FontWeight.bold, fontSize: 10, letterSpacing: 1)),
                   const SizedBox(height: 4),
                   Text('$currentPoints PTS', style: GoogleFonts.outfit(fontSize: 32, fontWeight: FontWeight.w900, color: Colors.white)),
                 ],
               ),
               Container(
                 padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(16)),
+                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(16)),
                 child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 28),
               ),
             ],
@@ -165,7 +159,7 @@ class BadgesMilestonesScreen extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('Next: ${next['label']}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-                Text('$pointsNeeded pts left', style: TextStyle(color: Colors.white.withOpacity(0.8), fontWeight: FontWeight.w500, fontSize: 12)),
+                Text('$pointsNeeded pts left', style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontWeight: FontWeight.w500, fontSize: 12)),
               ],
             ),
             const SizedBox(height: 12),
@@ -174,7 +168,7 @@ class BadgesMilestonesScreen extends StatelessWidget {
               child: LinearProgressIndicator(
                 value: progress,
                 minHeight: 10,
-                backgroundColor: Colors.white.withOpacity(0.1),
+                backgroundColor: Colors.white.withValues(alpha: 0.1),
                 valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
               ),
             ),
@@ -195,9 +189,9 @@ class BadgesMilestonesScreen extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: isUnlocked ? AppTheme.primaryBlue.withOpacity(0.2) : Colors.transparent, width: 2),
+        border: Border.all(color: isUnlocked ? AppTheme.primaryBlue.withValues(alpha: 0.2) : Colors.transparent, width: 2),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 10, offset: const Offset(0, 4))
+          BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 10, offset: const Offset(0, 4))
         ],
       ),
       child: Row(
@@ -208,18 +202,18 @@ class BadgesMilestonesScreen extends StatelessWidget {
               Container(
                 width: 60, height: 60,
                 decoration: BoxDecoration(
-                  color: isUnlocked ? AppTheme.primaryBlue.withOpacity(0.05) : Colors.grey[100],
+                  color: isUnlocked ? AppTheme.primaryBlue.withValues(alpha: 0.05) : Colors.grey[100],
                   shape: BoxShape.circle,
                 ),
               ),
               Image.asset(
                 'assets/badges/${milestone['level']}.png',
                 height: 40, width: 40,
-                color: isUnlocked ? null : Colors.black.withOpacity(0.3),
+                color: isUnlocked ? null : Colors.black.withValues(alpha: 0.3),
                 errorBuilder: (c, e, s) => Icon(Icons.stars_rounded, color: isUnlocked ? AppTheme.priorityYellow : Colors.grey[300], size: 30),
               ),
               if (!isUnlocked)
-                 Icon(Icons.lock_rounded, size: 14, color: Colors.black.withOpacity(0.3)),
+                Icon(Icons.lock_rounded, size: 14, color: Colors.black.withValues(alpha: 0.3)),
             ],
           ),
           const SizedBox(width: 16),
@@ -234,7 +228,7 @@ class BadgesMilestonesScreen extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
-                        color: isUnlocked ? AppTheme.primaryBlue.withOpacity(0.1) : Colors.grey[100],
+                        color: isUnlocked ? AppTheme.primaryBlue.withValues(alpha: 0.1) : Colors.grey[100],
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text('${milestone['points']} pts', style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 10, color: isUnlocked ? AppTheme.primaryBlue : AppTheme.textLight)),
@@ -242,7 +236,7 @@ class BadgesMilestonesScreen extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(milestone['desc'], style: TextStyle(color: AppTheme.textLight, fontSize: 12, height: 1.4)),
+                Text(milestone['desc'], style: const TextStyle(color: AppTheme.textLight, fontSize: 12, height: 1.4)),
               ],
             ),
           ),

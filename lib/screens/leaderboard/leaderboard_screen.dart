@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import '../../services/firestore_service.dart';
 import '../../models/user_model.dart';
 import '../../theme.dart';
 import '../../services/auth_service.dart';
+import '../../services/database_service.dart'; 
 import 'package:go_router/go_router.dart';
 
 class LeaderboardScreen extends StatefulWidget {
@@ -14,7 +14,9 @@ class LeaderboardScreen extends StatefulWidget {
   @override
   State<LeaderboardScreen> createState() => _LeaderboardScreenState();
 
-  static String? _getHighestLevelBadge(List<String> badges) {
+  // FIXED: Added null safety for badges list
+  static String? _getHighestLevelBadge(List<String>? badges) {
+    if (badges == null || badges.isEmpty) return null;
     var levels = badges.where((b) => RegExp(r'^L[1-6]$').hasMatch(b)).toList();
     if (levels.isEmpty) return null;
     levels.sort((a, b) => b.compareTo(a)); // Sort descending: L6, L5...
@@ -27,7 +29,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final db = context.watch<FirestoreService>();
+    final db = context.watch<DatabaseService>(); 
     final auth = context.watch<AuthService>();
     final isAdmin = auth.isAdmin;
     final isResolver = auth.isResolver;
@@ -41,7 +43,6 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
       backgroundColor: AppTheme.backgroundLight,
       body: Stack(
         children: [
-          // Mesh Gradient Background
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -49,8 +50,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                 end: Alignment.bottomRight,
                 colors: [
                   AppTheme.backgroundLight,
-                  AppTheme.primaryBlue.withOpacity(0.05),
-                  AppTheme.accentCyan.withOpacity(0.02),
+                  AppTheme.primaryBlue.withValues(alpha: 0.05),
+                  AppTheme.accentCyan.withValues(alpha: 0.02),
                 ],
               ),
             ),
@@ -180,11 +181,11 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.8),
+        color: Colors.white.withValues(alpha: 0.8),
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: Colors.white, width: 2),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4))
+          BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 10, offset: const Offset(0, 4))
         ],
       ),
       child: ListTile(
@@ -197,9 +198,10 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
             child: Text('#$rank', style: GoogleFonts.outfit(fontWeight: FontWeight.w900, color: AppTheme.textLight, fontSize: 14)),
           ),
         ),
-        title: Text(user.name, style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 15)),
+        title: Text(user.name.isEmpty ? "Citizen" : user.name, style: GoogleFonts.inter(fontWeight: FontWeight.bold, fontSize: 15)),
         subtitle: Row(
-          children: user.badges.take(3).map((b) {
+          // FIXED: Null safety for badges array
+          children: (user.badges ?? []).take(3).map((b) {
              bool isLevel = b.startsWith('L') && b.length <= 2;
              return Padding(
                padding: const EdgeInsets.only(right: 4, top: 4),
@@ -211,8 +213,9 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
         ),
         trailing: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(color: AppTheme.primaryBlue.withOpacity(0.1), borderRadius: BorderRadius.circular(12)),
-          child: Text('${user.points} pts', style: GoogleFonts.outfit(color: AppTheme.primaryBlue, fontWeight: FontWeight.w900, fontSize: 14)),
+          decoration: BoxDecoration(color: AppTheme.primaryBlue.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
+          // FIXED: Changed points to engagementPoints
+          child: Text('${user.engagementPoints} pts', style: GoogleFonts.outfit(color: AppTheme.primaryBlue, fontWeight: FontWeight.w900, fontSize: 14)),
         ),
       ),
     ).animate().fadeIn(delay: (rank * 30).ms).slideX(begin: 0.1, end: 0);
@@ -228,7 +231,6 @@ class PodiumView extends StatelessWidget {
   Widget build(BuildContext context) {
     if (top3.isEmpty) return const SizedBox();
     
-    // Layout indices for Podium: [1st, 2nd, 3rd] -> UI mapping: [2nd, 1st, 3rd]
     List<UserModel?> ordered = [
        top3.length > 1 ? top3[1] : null,
        top3[0],
@@ -264,24 +266,25 @@ class PodiumView extends StatelessWidget {
                     ),
                     borderRadius: BorderRadius.circular(24),
                     boxShadow: [
-                       BoxShadow(color: accentColor.withOpacity(0.3), blurRadius: 20, offset: const Offset(0, 10))
+                       BoxShadow(color: accentColor.withValues(alpha: 0.3), blurRadius: 20, offset: const Offset(0, 10))
                     ],
-                    border: Border.all(color: accentColor.withOpacity(0.5), width: 2),
+                    border: Border.all(color: accentColor.withValues(alpha: 0.5), width: 2),
                   ),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                        CircleAvatar(
                          radius: isFirst ? 28 : 22,
-                         backgroundColor: accentColor.withOpacity(0.1),
+                         backgroundColor: accentColor.withValues(alpha: 0.1),
                          child: LeaderboardScreen._getHighestLevelBadge(user.badges) != null
-                          ? Image.asset('assets/badges/${LeaderboardScreen._getHighestLevelBadge(user.badges)}.png', height: isFirst ? 40 : 30, errorBuilder: (c,e,s) => Text(user.name[0], style: TextStyle(color: accentColor, fontWeight: FontWeight.bold)))
-                          : Text(user.name[0], style: TextStyle(color: accentColor, fontWeight: FontWeight.bold)),
+                          ? Image.asset('assets/badges/${LeaderboardScreen._getHighestLevelBadge(user.badges)}.png', height: isFirst ? 40 : 30, errorBuilder: (c,e,s) => Text(user.name.isNotEmpty ? user.name[0] : "?", style: TextStyle(color: accentColor, fontWeight: FontWeight.bold)))
+                          : Text(user.name.isNotEmpty ? user.name[0] : "?", style: TextStyle(color: accentColor, fontWeight: FontWeight.bold)),
                        ),
                        const SizedBox(height: 8),
-                       Text(user.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.outfit(fontWeight: FontWeight.bold, fontSize: 12)),
+                       Text(user.name.isEmpty ? "Citizen" : user.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.outfit(fontWeight: FontWeight.bold, fontSize: 12)),
                        const SizedBox(height: 2),
-                       Text('${user.points} pts', style: GoogleFonts.outfit(color: AppTheme.primaryBlue, fontWeight: FontWeight.w900, fontSize: 11)),
+                       // FIXED: Changed points to engagementPoints
+                       Text('${user.engagementPoints} pts', style: GoogleFonts.outfit(color: AppTheme.primaryBlue, fontWeight: FontWeight.w900, fontSize: 11)),
                     ],
                   ),
                 ).animate().slideY(begin: 0.2, end: 0, duration: 600.ms, curve: Curves.easeOutBack),
@@ -299,12 +302,10 @@ class _CustomFabLocation extends FloatingActionButtonLocation {
 
   @override
   Offset getOffset(ScaffoldPrelayoutGeometry scaffoldGeometry) {
-    // Standard endFloat position
     final double x = scaffoldGeometry.scaffoldSize.width - 
-                    scaffoldGeometry.floatingActionButtonSize.width - 20;
-    // Offset by roughly the Navbar height (75) + Bottom Margin (24) + spacing
+                      scaffoldGeometry.floatingActionButtonSize.width - 20;
     final double y = scaffoldGeometry.scaffoldSize.height - 
-                    scaffoldGeometry.floatingActionButtonSize.height - 110;
+                      scaffoldGeometry.floatingActionButtonSize.height - 110;
     return Offset(x, y);
   }
 }

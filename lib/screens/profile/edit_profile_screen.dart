@@ -4,8 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../../models/user_model.dart';
-import '../../services/firestore_service.dart';
-import '../../services/supabase_service.dart';
+import '../../services/database_service.dart'; 
 import '../../theme.dart';
 import '../../services/location_service.dart';
 
@@ -35,11 +34,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.user.name);
-    _bioController = TextEditingController(text: widget.user.bio);
-    _phoneController = TextEditingController(text: widget.user.phoneNumber);
-    _occupationController = TextEditingController(text: widget.user.occupation);
-    _locationController = TextEditingController(text: widget.user.location);
-    _usernameController = TextEditingController(text: widget.user.username);
+    _bioController = TextEditingController(text: widget.user.bio ?? '');
+    _phoneController = TextEditingController(text: widget.user.phoneNumber ?? '');
+    _occupationController = TextEditingController(text: widget.user.occupation ?? '');
+    _locationController = TextEditingController(text: widget.user.location ?? '');
+    _usernameController = TextEditingController(text: widget.user.username ?? '');
     _newPhotoUrl = widget.user.photoUrl;
   }
 
@@ -61,9 +60,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     if (image != null) {
       setState(() => _isUploading = true);
       try {
-        final bytes = await image.readAsBytes();
-        final fileName = 'profile_${widget.user.id}_${DateTime.now().millisecondsSinceEpoch}';
-        final url = await SupabaseService.uploadImage(fileName, bytes, folder: 'profiles');
+        final url = await context.read<DatabaseService>().uploadImage(image);
         setState(() {
           _newPhotoUrl = url;
           _isUploading = false;
@@ -84,29 +81,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
     setState(() => _isSaving = true);
     try {
-      final db = context.read<FirestoreService>();
+      final db = context.read<DatabaseService>(); 
       final newUsername = _usernameController.text.trim().toLowerCase();
-
-      // Check for uniqueness if username changed
-      if (newUsername != (widget.user.username ?? '')) {
-        if (newUsername.isEmpty) {
-          throw 'Username cannot be empty';
-        }
-        if (newUsername.length < 3) {
-          throw 'Username must be at least 3 characters';
-        }
-        final isUnique = await db.isUsernameUnique(newUsername);
-        if (!isUnique) {
-          throw 'Username @$newUsername is already taken';
-        }
-      }
-
+      
       final updatedUser = UserModel(
         id: widget.user.id,
         name: _nameController.text.trim(),
         username: newUsername,
         email: widget.user.email,
-        points: widget.user.points,
+        // FIXED: Changed from points to engagementPoints
+        engagementPoints: widget.user.engagementPoints, 
         role: widget.user.role,
         badges: widget.user.badges,
         resolvedCount: widget.user.resolvedCount,
@@ -166,7 +150,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           else
             TextButton(
               onPressed: _saveProfile,
-              child: Text('SAVE', style: TextStyle(color: AppTheme.primaryBlue, fontWeight: FontWeight.w900, letterSpacing: 1)),
+              child: const Text('SAVE', style: TextStyle(color: AppTheme.primaryBlue, fontWeight: FontWeight.w900, letterSpacing: 1)),
             ),
         ],
       ),
@@ -177,18 +161,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Profile Photo Picker
               Center(
                 child: Stack(
                   children: [
                     Container(
-                      width: 120,
-                      height: 120,
+                      width: 120, height: 120,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: Colors.white,
                         boxShadow: AppTheme.softShadow,
-                        border: Border.all(color: AppTheme.primaryBlue.withOpacity(0.1), width: 4),
+                        border: Border.all(color: AppTheme.primaryBlue.withValues(alpha: 0.1), width: 4),
                       ),
                       child: ClipOval(
                         child: _isUploading 
@@ -199,8 +181,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       ),
                     ),
                     Positioned(
-                      bottom: 0,
-                      right: 0,
+                      bottom: 0, right: 0,
                       child: GestureDetector(
                         onTap: _pickImage,
                         child: Container(
@@ -220,7 +201,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               _buildTextField('Full Name', _nameController, Icons.person_outline, validator: (v) => v!.isEmpty ? 'Required' : null),
               const SizedBox(height: 16),
               _buildTextField('Unique Username', _usernameController, Icons.alternate_email_rounded, validator: (v) => v!.isEmpty ? 'Required' : null),
-              const SizedBox(height: 16),
               const SizedBox(height: 16),
               _buildTextField('Occupation', _occupationController, Icons.work_outline),
               const SizedBox(height: 16),
@@ -245,7 +225,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               _buildSectionTitle('Contact'),
               const SizedBox(height: 16),
               _buildTextField('Phone Number', _phoneController, Icons.phone_outlined, keyboardType: TextInputType.phone),
-              
               const SizedBox(height: 100),
             ],
           ),
@@ -255,10 +234,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   }
 
   Widget _buildSectionTitle(String title) {
-    return Text(
-      title.toUpperCase(),
-      style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w900, color: AppTheme.primaryBlue, letterSpacing: 1.5),
-    );
+    return Text(title.toUpperCase(), style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w900, color: AppTheme.primaryBlue, letterSpacing: 1.5));
   }
 
   Widget _buildTextField(String label, TextEditingController controller, IconData icon, {int maxLines = 1, String? Function(String?)? validator, TextInputType? keyboardType, Widget? suffixIcon}) {
@@ -266,9 +242,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 10, offset: const Offset(0, 4))
-        ],
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 10, offset: const Offset(0, 4))],
       ),
       child: TextFormField(
         controller: controller,
@@ -278,19 +252,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         style: GoogleFonts.outfit(fontWeight: FontWeight.w600, color: AppTheme.textDark),
         decoration: InputDecoration(
           hintText: label,
-          prefixIcon: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Icon(icon, color: AppTheme.primaryBlue, size: 20),
-          ),
-          suffixIcon: suffixIcon != null 
-            ? Padding(padding: const EdgeInsets.only(right: 12), child: suffixIcon)
-            : null,
+          prefixIcon: Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Icon(icon, color: AppTheme.primaryBlue, size: 20)),
+          suffixIcon: suffixIcon != null ? Padding(padding: const EdgeInsets.only(right: 12), child: suffixIcon) : null,
           border: InputBorder.none,
           enabledBorder: InputBorder.none,
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(20),
-            borderSide: const BorderSide(color: AppTheme.primaryBlue, width: 1.5),
-          ),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: const BorderSide(color: AppTheme.primaryBlue, width: 1.5)),
           contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
         ),
       ),

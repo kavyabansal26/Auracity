@@ -1,5 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 class Issue {
   final String id;
   final String title;
@@ -15,18 +13,18 @@ class Issue {
   final String department;
   final String? fakeProbability;
   final String emoji;
-  final String? detailedType; // e.g. "Road Broken -> Pothole"
-  final String? estimatedTime; // e.g. "48 Hours"
+  final String? detailedType; 
+  final String? estimatedTime; 
   final String? resolverId;
   final String? resolutionImage;
   final String? resolutionNotes;
 
-  final int? points; // points awarded
-  final String? aiSummary; // AI generated summary of the issue
-  final String? aiResolutionFeedback; // AI feedback on resolving the issue
-  final double? payoutAmount; // amount paid in INR
-  final String? paymentStatus; // 'paid', 'pending'
-  final int? workRating; // 1-5 rating from AI
+  final int? points; 
+  final String? aiSummary; 
+  final String? aiResolutionFeedback; 
+  final double? payoutAmount; 
+  final String? paymentStatus; 
+  final int? workRating; 
 
   Issue({
     required this.id,
@@ -63,57 +61,58 @@ class Issue {
       'description': description,
       'latitude': latitude,
       'longitude': longitude,
-      'imageUrl': imageUrl,
+      'initial_image_url': imageUrl, // FIXED: Reverted to your original Supabase naming
       'priority': priority,
       'status': status,
       'upvotes': upvotes,
-      'reporterId': reporterId,
-      'createdAt': Timestamp.fromDate(createdAt),
+      'reporter_id': reporterId,     
+      'created_at': createdAt.toIso8601String(), 
       'department': department,
-      'fakeProbability': fakeProbability,
+      'fake_probability': fakeProbability,
       'emoji': emoji,
-      'detailedType': detailedType,
-      'estimatedTime': estimatedTime,
-      'resolverId': resolverId,
-      'resolutionImage': resolutionImage,
-      'resolutionNotes': resolutionNotes,
+      'detailed_type': detailedType,
+      'estimated_time': estimatedTime,
+      'resolver_id': resolverId,     
+      'resolution_image': resolutionImage, 
+      'resolution_notes': resolutionNotes,
       'points': points,
-      'aiSummary': aiSummary,
-      'aiResolutionFeedback': aiResolutionFeedback,
-      'payoutAmount': payoutAmount,
-      'paymentStatus': paymentStatus,
-      'workRating': workRating,
+      'ai_summary': aiSummary,
+      'ai_resolution_feedback': aiResolutionFeedback,
+      'payout_amount': payoutAmount,
+      'payment_status': paymentStatus,
+      'work_rating': workRating,
     };
   }
 
-  factory Issue.fromFirestore(DocumentSnapshot doc) {
-    Map data = doc.data() as Map<String, dynamic>;
+  factory Issue.fromMap(Map<String, dynamic> data) {
     return Issue(
-      id: data['id'] ?? doc.id,
-      title: data['title'] ?? '',
-      description: data['description'] ?? '',
-      latitude: data['latitude'] ?? 0.0,
-      longitude: data['longitude'] ?? 0.0,
-      imageUrl: data['imageUrl'] ?? '',
-      priority: data['priority'] ?? 'General',
-      status: data['status'] ?? 'open',
+      id: data['id']?.toString() ?? '',
+      title: data['title']?.toString() ?? '',
+      description: data['description']?.toString() ?? '',
+      latitude: (data['latitude'] ?? 0.0).toDouble(),
+      longitude: (data['longitude'] ?? 0.0).toDouble(),
+      imageUrl: data['initial_image_url'] ?? data['image_url'] ?? data['imageUrl'] ?? '',
+      priority: data['priority']?.toString() ?? 'General',
+      status: data['status']?.toString() ?? 'open',
       upvotes: data['upvotes'] ?? 0,
-      reporterId: data['reporterId'] ?? '',
-      createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      department: data['department'] ?? 'General',
-      fakeProbability: data['fakeProbability'],
-      emoji: data['emoji'] ?? '📍',
-      detailedType: data['detailedType'],
-      estimatedTime: data['estimatedTime'],
-      resolverId: data['resolverId'],
-      resolutionImage: data['resolutionImage'],
-      resolutionNotes: data['resolutionNotes'],
+      reporterId: data['reporter_id'] ?? data['reporterId'] ?? '',
+      createdAt: data['created_at'] != null 
+          ? DateTime.tryParse(data['created_at'].toString()) ?? DateTime.now() 
+          : DateTime.now(),
+      department: data['department']?.toString() ?? 'General',
+      fakeProbability: data['fake_probability'] ?? data['fakeProbability'],
+      emoji: data['emoji']?.toString() ?? '📍',
+      detailedType: data['detailed_type'] ?? data['detailedType'],
+      estimatedTime: data['estimated_time'] ?? data['estimatedTime'],
+      resolverId: data['resolver_id'] ?? data['resolverId'],
+      resolutionImage: data['resolution_image'] ?? data['resolution_image_url'] ?? data['resolutionImage'],
+      resolutionNotes: data['resolution_notes'] ?? data['resolutionNotes'],
       points: data['points'] ?? 0,
-      aiSummary: data['aiSummary'],
-      aiResolutionFeedback: data['aiResolutionFeedback'],
-      payoutAmount: (data['payoutAmount'] ?? 0.0).toDouble(),
-      paymentStatus: data['paymentStatus'],
-      workRating: data['workRating'],
+      aiSummary: data['ai_summary'] ?? data['aiSummary'],
+      aiResolutionFeedback: data['ai_resolution_feedback'] ?? data['aiResolutionFeedback'],
+      payoutAmount: (data['payout_amount'] ?? data['payoutAmount'] ?? 0.0).toDouble(),
+      paymentStatus: data['payment_status'] ?? data['paymentStatus'],
+      workRating: data['work_rating'] ?? data['workRating'],
     );
   }
 }
